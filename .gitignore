@@ -1,0 +1,19 @@
+# XcodeGen output (regenerated in CI from ios/project.yml)
+*.xcodeproj/
+*.xcworkspace/
+# Build products
+ios/build/
+DerivedData/
+*.ipa
+.build/
+.swiftpm/
+# Server data
+server/data/
+*.json.gz
+# Deployment secrets
+deploy/.env
+# OS
+.DS_Store
+Thumbs.db
+# Claude local settings
+.claude/settings.local.json
