@@ -142,6 +142,30 @@ public struct Playback: Sendable {
         timeline.wards.filter { $0.start <= t && t < $0.end }
     }
 
+    /// Casts with t in (t - window, t], oldest first.
+    public func casts(at t: Double, window: Double) -> [SpellCast] {
+        let all = timeline.casts
+        // First cast with c.t > t - window.
+        var lo = 0, hi = all.count
+        let from = t - window
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if all[mid].t <= from { lo = mid + 1 } else { hi = mid }
+        }
+        var out: [SpellCast] = []
+        var i = lo
+        while i < all.count, all[i].t <= t {
+            out.append(all[i])
+            i += 1
+        }
+        return out
+    }
+
+    /// Buffs active at t on the hero in `slot`.
+    public func buffs(slot: Int, at t: Double) -> [HeroBuff] {
+        timeline.buffs.filter { $0.slot == slot && $0.start <= t && t < $0.end }
+    }
+
     /// Events in (from, to].
     public func events(from: Double, to: Double) -> [ReplayEvent] {
         timeline.events.filter { $0.t > from && $0.t <= to }

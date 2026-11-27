@@ -14,8 +14,12 @@ final class ReplayScene: SKScene {
     private let wardLayer = SKNode()
     private let buildingLayer = SKNode()
     private let unitLayer = SKNode()
+    private let spellAreaLayer = SKNode()
     private let heroLayer = SKNode()
     private let effectLayer = SKNode()
+    private lazy var spells = SpellRenderer(areaLayer: spellAreaLayer, topLayer: effectLayer)
+    /// Player slot -> index in timeline.players.
+    private var indexBySlot: [Int: Int] = [:]
 
     private var heroNodes: [HeroMarker] = []
     private var buildingNodes: [BuildingMarker] = []
@@ -59,7 +63,7 @@ final class ReplayScene: SKScene {
         mapNode.texture?.filteringMode = .linear
         addChild(mapNode)
 
-        for (layer, z) in [(wardLayer, 1.0), (buildingLayer, 2.0), (unitLayer, 3.0), (heroLayer, 5.0), (effectLayer, 6.0)] {
+        for (layer, z) in [(wardLayer, 1.0), (buildingLayer, 2.0), (unitLayer, 3.0), (spellAreaLayer, 4.0), (heroLayer, 5.0), (effectLayer, 6.0)] {
             layer.zPosition = CGFloat(z)
             addChild(layer)
         }
@@ -75,6 +79,7 @@ final class ReplayScene: SKScene {
             let m = HeroMarker(player: p, index: i)
             heroLayer.addChild(m)
             heroNodes.append(m)
+            indexBySlot[p.slot] = i
             Task { await m.loadPortrait() }
         }
         cam.position = CGPoint(x: geometry.centerX, y: geometry.centerY)
@@ -196,6 +201,7 @@ final class ReplayScene: SKScene {
             m.setScale(ms)
             m.update(hp: h.hpFraction, mana: h.manaFraction, level: h.level,
                      selected: controller.selected == i)
+            m.updateBuffs(controller.showSpells ? pb.buffs(slot: controller.timeline.players[i].slot, at: t) : [])
         }
 
         // Camera: jump requests and follow mode.
@@ -237,7 +243,7 @@ final class ReplayScene: SKScene {
         while wardPool.count < wards.count {
             let vision = SKSpriteNode(texture: Self.dot)
             vision.colorBlendFactor = 1
-            vision.alpha = 0.10
+            vision.alpha = 0.18
             let dot = SKSpriteNode(texture: Self.dot)
             dot.colorBlendFactor = 1
             wardLayer.addChild(vision)
@@ -264,6 +270,16 @@ final class ReplayScene: SKScene {
             wardPool[k].dot.isHidden = true
             wardPool[k].vision.isHidden = true
         }
+
+        // Spell casts. They stay up for a few game seconds, longer at high speed so they can be seen.
+        let life = min(max(2, controller.speed * 0.75), 8)
+        let casts = controller.showSpells ? pb.casts(at: t, window: life) : []
+        spells.update(casts: casts, t: t, life: life, ms: ms, hero: { [heroNodes, indexBySlot] slot in
+            guard let i = indexBySlot[slot], i < heroNodes.count, !heroNodes[i].isHidden else { return nil }
+            return heroNodes[i].position
+        }, team: { [controller] slot in
+            controller.playerIndex(slot: slot).map { controller.timeline.players[$0].team } ?? 0
+        })
 
         // Kill markers for the last few seconds.
         let kills = pb.recentEvents(at: t, window: 6, limit: 12).filter { $0.type == "kill" && ($0.x ?? 0) != 0 }
@@ -355,6 +371,10 @@ final class HeroMarker: SKNode {
     private let manaBar = SKSpriteNode(color: UIColor(red: 0.3, green: 0.5, blue: 1, alpha: 1), size: CGSize(width: 30, height: 2))
     private let levelLabel = SKLabelNode(fontNamed: "HelveticaNeue-Bold")
     private var lastLevel = -1
+    /// Ring shown while the hero has a barrier, spell immunity or another protective buff.
+    private let shield = SKShapeNode(circleOfRadius: 17)
+    private let buffIcons: [SKSpriteNode] = (0..<3).map { _ in SKSpriteNode(color: .clear, size: CGSize(width: 12, height: 12)) }
+    private var buffNames: [String] = []
 
     init(player: TimelinePlayer, index: Int) {
         self.index = index
@@ -369,6 +389,8 @@ final class HeroMarker: SKNode {
         ring.lineWidth = 2.5
         ring.fillColor = UIColor(white: 0.1, alpha: 1)
         addChild(ring)
+        // Health bars in team colour, so the side is clear at a glance.
+        hpBar.color = radiant ? UIColor(red: 0.3, green: 0.85, blue: 0.3, alpha: 1) : UIColor(red: 0.92, green: 0.22, blue: 0.2, alpha: 1)
         portrait.zPosition = 1
         addChild(portrait)
         selection.strokeColor = .white
@@ -392,14 +414,26 @@ final class HeroMarker: SKNode {
         levelLabel.position = CGPoint(x: 13, y: -12)
         levelLabel.zPosition = 3
         addChild(levelLabel)
+
+        shield.lineWidth = 3
+        shield.fillColor = .clear
+        shield.glowWidth = 2
+        shield.zPosition = 1.5
+        shield.isHidden = true
+        addChild(shield)
+        for (k, icon) in buffIcons.enumerated() {
+            // Stacked down the left side of the portrait.
+            icon.position = CGPoint(x: -23, y: 8 - CGFloat(k) * 13)
+            icon.zPosition = 3
+            icon.isHidden = true
+            addChild(icon)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func update(hp: Double, mana: Double, level: Int, selected: Bool) {
         hpBar.xScale = CGFloat(hp)
-        hpBar.color = hp > 0.5 ? UIColor(red: 0.3, green: 0.85, blue: 0.3, alpha: 1)
-                    : (hp > 0.25 ? UIColor.orange : UIColor.red)
         manaBar.xScale = CGFloat(mana)
         if level != lastLevel {
             lastLevel = level
@@ -407,6 +441,52 @@ final class HeroMarker: SKNode {
         }
         selection.isHidden = !selected
         zPosition = selected ? 6 : 5
+    }
+
+    static let barrierColor = UIColor(red: 0.45, green: 0.85, blue: 1, alpha: 1)
+    static let immuneColor = UIColor(red: 1, green: 0.8, blue: 0.25, alpha: 1)
+    static let saveColor = UIColor(red: 1, green: 0.65, blue: 0.95, alpha: 1)
+
+    /// Shows the hero's active buffs: a coloured ring and up to three small icons.
+    func updateBuffs(_ buffs: [HeroBuff]) {
+        shield.isHidden = buffs.isEmpty
+        if buffs.isEmpty {
+            if !buffNames.isEmpty {
+                buffNames = []
+                for icon in buffIcons { icon.isHidden = true }
+            }
+            return
+        }
+        // Spell immunity wins, then barriers.
+        if buffs.contains(where: { $0.kind == "immune" }) {
+            shield.strokeColor = Self.immuneColor
+        } else if buffs.contains(where: { $0.kind == "barrier" }) {
+            shield.strokeColor = Self.barrierColor
+        } else {
+            shield.strokeColor = Self.saveColor
+        }
+        var names: [String] = []
+        for b in buffs where !names.contains(b.icon) { names.append(b.icon) }
+        let changed = names != buffNames
+        buffNames = names
+        for (k, icon) in buffIcons.enumerated() {
+            guard k < names.count else {
+                icon.isHidden = true
+                continue
+            }
+            icon.isHidden = false
+            // Set the texture once it has loaded; until then a coloured square stands in.
+            if changed || icon.texture == nil {
+                if let tex = SpellIcons.shared.texture(names[k]) {
+                    icon.texture = tex
+                    icon.color = .white
+                    icon.colorBlendFactor = 0
+                } else {
+                    icon.texture = nil
+                    icon.color = shield.strokeColor
+                }
+            }
+        }
     }
 
     /// Downloads the hero portrait and crops it to a circle.

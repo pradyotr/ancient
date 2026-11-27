@@ -17,10 +17,17 @@ public struct ReplayTimeline: Codable, Sendable {
     public var buildings: [TimelineBuilding]
     public var wards: [TimelineWard]
     public var events: [ReplayEvent]
+    /// Ability and item uses, in time order (version 2+).
+    public var casts: [SpellCast]
+    /// Protective modifiers on heroes, in start order (version 2+).
+    public var buffs: [HeroBuff]
+
+    /// The format the backend writes now. Older timelines have no spells; download them again to get them.
+    public static let currentVersion = 2
 
     enum CodingKeys: String, CodingKey {
         case version, matchId, gameBuild, start, interval, frames, end, players
-        case unitInterval, unitStride, unitFrames, buildings, wards, events
+        case unitInterval, unitStride, unitFrames, buildings, wards, events, casts, buffs
     }
 
     public init(from decoder: Decoder) throws {
@@ -41,6 +48,8 @@ public struct ReplayTimeline: Codable, Sendable {
         buildings = try c.decodeIfPresent([TimelineBuilding].self, forKey: .buildings) ?? []
         wards = try c.decodeIfPresent([TimelineWard].self, forKey: .wards) ?? []
         events = try c.decodeIfPresent([ReplayEvent].self, forKey: .events) ?? []
+        casts = try c.decodeIfPresent([SpellCast].self, forKey: .casts) ?? []
+        buffs = try c.decodeIfPresent([HeroBuff].self, forKey: .buffs) ?? []
     }
 }
 
@@ -148,6 +157,63 @@ public struct ReplayEvent: Codable, Sendable {
     public var team: Int?
     public var x: Int32?
     public var y: Int32?
+}
+
+/// One use of an ability or item by a player's hero (server: Cast).
+public struct SpellCast: Codable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        /// Aimed at a unit. `target` is the hero's slot, or -1; x/y is the target's position at cast time.
+        case unit
+        /// Aimed at the point x/y.
+        case point
+        /// Vector-targeted from x/y towards x2/y2.
+        case vector
+        /// No target; x/y is the caster's position at cast time.
+        case noTarget = "none"
+    }
+
+    public var t: Double
+    public var caster: Int
+    /// Ability or item name, e.g. "lion_impale" or "item_blink".
+    public var name: String
+    public var kind: Kind
+    public var target: Int
+    public var x: Int32
+    public var y: Int32
+    public var x2: Int32
+    public var y2: Int32
+    /// Area of effect in world units; 0 if none or unknown.
+    public var radius: Int
+
+    public var isItem: Bool { name.hasPrefix("item_") }
+
+    enum CodingKeys: String, CodingKey { case t, caster, name, kind, target, x, y, x2, y2, radius }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        t = try c.decode(Double.self, forKey: .t)
+        caster = try c.decode(Int.self, forKey: .caster)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        let raw = try c.decodeIfPresent(String.self, forKey: .kind) ?? "none"
+        kind = Kind(rawValue: raw) ?? .noTarget
+        target = try c.decodeIfPresent(Int.self, forKey: .target) ?? -1
+        x = try c.decodeIfPresent(Int32.self, forKey: .x) ?? 0
+        y = try c.decodeIfPresent(Int32.self, forKey: .y) ?? 0
+        x2 = try c.decodeIfPresent(Int32.self, forKey: .x2) ?? 0
+        y2 = try c.decodeIfPresent(Int32.self, forKey: .y2) ?? 0
+        radius = try c.decodeIfPresent(Int.self, forKey: .radius) ?? 0
+    }
+}
+
+/// A protective modifier on a hero, such as Aphotic Shield, a Pipe barrier or BKB (server: Buff).
+public struct HeroBuff: Codable, Sendable, Equatable {
+    public var slot: Int
+    /// Ability or item that gives it, e.g. "item_pipe".
+    public var icon: String
+    /// "barrier" (absorbs damage), "immune" (spell immunity) or "save".
+    public var kind: String
+    public var start: Double
+    public var end: Double
 }
 
 /// Unit kinds in unit frames (see server KindLane...).

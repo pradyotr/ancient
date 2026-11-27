@@ -24,15 +24,17 @@ const (
 // Item slots recorded in ItemState.Slots, by index in m_hItems.
 var itemSlots = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 17}
 
-// Parse reads a decompressed .dem and builds the viewer timeline.
-func Parse(r io.Reader, matchID int64) (*Timeline, error) {
+// Parse reads a decompressed .dem and builds the viewer timeline. radii gives spell areas and may be nil.
+func Parse(r io.Reader, matchID int64, radii SpellRadii) (*Timeline, error) {
 	p, err := manta.NewStreamParser(r)
 	if err != nil {
 		return nil, err
 	}
 	x := &extractor{
 		p:          p,
-		tl:         &Timeline{Version: 1, MatchID: matchID, Interval: heroInterval, UnitInterval: unitInterval},
+		tl:         &Timeline{Version: TimelineVersion, MatchID: matchID, Interval: heroInterval, UnitInterval: unitInterval},
+		radii:      radii,
+		openBuffs:  map[buffKey]int{},
 		buildings:  map[int32]int{},
 		wards:      map[int32]int{},
 		units:      map[int32]int{},
@@ -44,6 +46,7 @@ func Parse(r io.Reader, matchID int64) (*Timeline, error) {
 
 	p.OnEntity(x.onEntity)
 	p.Callbacks.OnCMsgDOTACombatLogEntry(x.onCombatLog)
+	p.Callbacks.OnCDOTAUserMsg_SpectatorPlayerUnitOrders(x.onOrder)
 
 	if err := p.Start(); err != nil {
 		return nil, fmt.Errorf("parse replay: %w", err)
@@ -78,6 +81,12 @@ type extractor struct {
 	nextUnitFrame float64
 	started       bool
 	lastItems     [][]string
+
+	radii        SpellRadii
+	slotByEntity map[int32]int             // real hero entity index -> slot
+	orders       []map[string]pendingOrder // per slot, by ability name
+	vectors      []map[string]vectorPoint
+	openBuffs    map[buffKey]int // -> index in tl.Buffs
 }
 
 // ---------- value helpers ----------
@@ -425,6 +434,13 @@ func (x *extractor) setupPlayers() bool {
 	}
 	// cands is sorted Radiant first, so Players is already in slot order and resIndex/steamIDs line up.
 	x.lastItems = make([][]string, len(x.tl.Players))
+	x.orders = make([]map[string]pendingOrder, len(x.tl.Players))
+	x.vectors = make([]map[string]vectorPoint, len(x.tl.Players))
+	for i := range x.orders {
+		x.orders[i] = map[string]pendingOrder{}
+		x.vectors[i] = map[string]vectorPoint{}
+	}
+	x.slotByEntity = map[int32]int{}
 	x.playersReady = true
 	return true
 }
@@ -457,6 +473,7 @@ func (x *extractor) sampleHeroes() {
 
 		var px, py, hp, maxHP, mana, maxMana, level, alive float64
 		if hero != nil {
+			x.slotByEntity[hero.GetIndex()] = pl.Slot
 			px, py = position(hero)
 			hp = num(hero, "m_iHealth")
 			maxHP = num(hero, "m_iMaxHealth")
@@ -529,6 +546,18 @@ func (x *extractor) sampleItems(i int, hero *manta.Entity, t float64) {
 		x.lastItems[i] = slots
 		x.tl.Players[i].Items = append(x.tl.Players[i].Items, ItemState{T: t, Slots: slots})
 	}
+}
+
+// heroEntity returns the hero entity of the player in slot (slot == index in tl.Players).
+func (x *extractor) heroEntity(slot int) *manta.Entity {
+	if slot < 0 || slot >= len(x.resIndex) {
+		return nil
+	}
+	h := u64(x.resource, fmt.Sprintf("m_vecPlayerTeamData.%04d.m_hSelectedHero", x.resIndex[slot]))
+	if h == 0 || h == nullHandle {
+		return nil
+	}
+	return x.p.FindEntityByHandle(h)
 }
 
 func (x *extractor) isRealHero(e *manta.Entity) bool {
@@ -635,6 +664,7 @@ func (x *extractor) onCombatLog(m *dota.CMsgDOTACombatLogEntry) error {
 				}
 			}
 			x.tl.Events = append(x.tl.Events, ev)
+			x.endBuffs(victim, t)
 		case strings.Contains(target, "roshan"):
 			x.tl.Events = append(x.tl.Events, Event{T: t, Type: "roshan", Victim: -1, Killer: x.slotOr(attacker),
 				Team: int(m.GetAttackerTeam()), Name: attacker})
@@ -656,6 +686,12 @@ func (x *extractor) onCombatLog(m *dota.CMsgDOTACombatLogEntry) error {
 			slot = s
 		}
 		x.tl.Events = append(x.tl.Events, Event{T: t, Type: "buyback", Victim: -1, Killer: slot})
+	case dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_ABILITY, dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_ITEM:
+		x.addCast(m, t)
+	case dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_MODIFIER_ADD:
+		x.onModifier(m, t, true)
+	case dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_MODIFIER_REMOVE:
+		x.onModifier(m, t, false)
 	}
 	return nil
 }
@@ -674,4 +710,12 @@ func (x *extractor) finish() {
 		}
 	}
 	sort.SliceStable(x.tl.Events, func(a, b int) bool { return x.tl.Events[a].T < x.tl.Events[b].T })
+	x.endBuffs(-1, x.tl.End)
+	for i := range x.tl.Buffs {
+		if b := &x.tl.Buffs[i]; b.End > x.tl.End || b.End < b.Start {
+			b.End = x.tl.End
+		}
+	}
+	sort.SliceStable(x.tl.Casts, func(a, b int) bool { return x.tl.Casts[a].T < x.tl.Casts[b].T })
+	sort.SliceStable(x.tl.Buffs, func(a, b int) bool { return x.tl.Buffs[a].Start < x.tl.Buffs[b].Start })
 }

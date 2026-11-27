@@ -20,6 +20,7 @@ final class ReplayController: ObservableObject {
     @Published var following = false
     @Published var showCreeps = true
     @Published var showWards = true
+    @Published var showSpells = true
 
     /// Set when the UI wants the camera to jump somewhere (world coordinates).
     var pendingCameraTarget: CGPoint?

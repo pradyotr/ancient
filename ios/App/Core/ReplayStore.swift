@@ -24,7 +24,7 @@ final class ReplayStore: ObservableObject {
     @Published private(set) var saved: [SavedReplay] = []
     /// Status of replays being prepared on the server, by match id.
     @Published private(set) var progress: [Int64: ReplayStatus] = [:]
-    private var polling: Set<Int64> = []
+    @Published private var polling: Set<Int64> = []
 
     private static var dir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -49,8 +49,10 @@ final class ReplayStore: ObservableObject {
     var totalSize: Int64 { saved.reduce(0) { $0 + $1.size } }
 
     /// Asks the server to prepare the replay, polls until it is ready, then downloads the timeline.
-    func download(matchID: Int64, heroID: Int, won: Bool?, startTime: Int, duration: Int) {
-        guard !polling.contains(matchID), !isSaved(matchID) else { return }
+    /// With `force`, a saved replay is downloaded again (the saved copy is kept until the new one arrives).
+    func download(matchID: Int64, heroID: Int, won: Bool?, startTime: Int, duration: Int,
+                  force: Bool = false, completion: (() -> Void)? = nil) {
+        guard !polling.contains(matchID), force || !isSaved(matchID) else { return }
         polling.insert(matchID)
         Task {
             defer { polling.remove(matchID) }
@@ -73,6 +75,7 @@ final class ReplayStore: ObservableObject {
                 saved.sort { $0.startTime > $1.startTime }
                 persist()
                 progress[matchID] = nil
+                completion?()
             } catch {
                 progress[matchID] = ReplayStatus(matchId: matchID, state: "failed", progress: 0,
                                                  message: error.localizedDescription, size: nil)
@@ -81,6 +84,15 @@ final class ReplayStore: ObservableObject {
     }
 
     func clearStatus(_ matchID: Int64) { progress[matchID] = nil }
+
+    /// Downloads a saved replay again, e.g. to get data added in a newer timeline format.
+    func redownload(_ matchID: Int64, completion: @escaping () -> Void) {
+        guard let r = saved.first(where: { $0.matchId == matchID }) else { return }
+        download(matchID: matchID, heroID: r.heroId, won: r.won, startTime: r.startTime, duration: r.duration,
+                 force: true, completion: completion)
+    }
+
+    func isDownloading(_ matchID: Int64) -> Bool { polling.contains(matchID) }
 
     func load(_ matchID: Int64) throws -> ReplayTimeline {
         let gz = try Data(contentsOf: fileURL(matchID))

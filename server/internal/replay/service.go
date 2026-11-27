@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -35,7 +36,8 @@ type Status struct {
 	State    string  `json:"state"`
 	Progress float64 `json:"progress"` // 0..1 while downloading
 	Message  string  `json:"message,omitempty"`
-	Size     int64   `json:"size,omitempty"` // timeline size in bytes when ready
+	Size     int64   `json:"size,omitempty"`    // timeline size in bytes when ready
+	Version  int     `json:"version,omitempty"` // format version of the saved timeline
 }
 
 type job struct {
@@ -98,7 +100,7 @@ func (s *Service) Status(matchID int64) Status {
 		}
 	}
 	if st, err := os.Stat(s.TimelinePath(matchID)); err == nil {
-		return Status{MatchID: matchID, State: StateReady, Progress: 1, Size: st.Size()}
+		return Status{MatchID: matchID, State: StateReady, Progress: 1, Size: st.Size(), Version: s.fileVersion(matchID)}
 	}
 	if j != nil {
 		return j.get()
@@ -107,10 +109,14 @@ func (s *Service) Status(matchID int64) Status {
 }
 
 // Start begins preparing a replay unless it is ready or already in progress.
-// A failed or expired job is retried.
+// A failed or expired job is retried. A timeline saved in an older format is parsed again; the old
+// file is kept (and still served) until the new one is written.
 func (s *Service) Start(matchID int64) Status {
-	if st := s.Status(matchID); st.State == StateReady || st.State == StateQueued ||
-		st.State == StateLocating || st.State == StateDownloading {
+	st := s.Status(matchID)
+	if st.State == StateQueued || st.State == StateLocating || st.State == StateDownloading {
+		return st
+	}
+	if st.State == StateReady && st.Version >= TimelineVersion {
 		return st
 	}
 	j := &job{finished: make(chan struct{})}
@@ -192,11 +198,45 @@ func (s *Service) prepare(ctx context.Context, matchID int64, j *job) error {
 		return err
 	}
 	defer raw.Close()
-	tl, err := Parse(raw, matchID)
+	tl, err := Parse(raw, matchID, s.spellRadii(ctx))
 	if err != nil {
 		return err
 	}
 	return s.write(matchID, tl)
+}
+
+// spellRadii loads spell areas from OpenDota's constants (cached for a day). Missing constants only
+// mean that spells are drawn without their area.
+func (s *Service) spellRadii(ctx context.Context) SpellRadii {
+	abilities, err := s.od.Get(ctx, "/constants/abilities", nil, 24*time.Hour)
+	if err != nil {
+		log.Printf("spell radii: abilities: %v", err)
+	}
+	items, err := s.od.Get(ctx, "/constants/items", nil, 24*time.Hour)
+	if err != nil {
+		log.Printf("spell radii: items: %v", err)
+	}
+	return LoadSpellRadii(abilities, items)
+}
+
+// fileVersion reads the "version" field at the start of a saved timeline (it is the first field).
+// Returns 0 if the file can't be read.
+func (s *Service) fileVersion(matchID int64) int {
+	f, err := os.Open(s.TimelinePath(matchID))
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	zr, err := gzip.NewReader(f)
+	if err != nil {
+		return 0
+	}
+	defer zr.Close()
+	head := make([]byte, 32)
+	n, _ := io.ReadFull(zr, head)
+	var v int
+	fmt.Sscanf(strings.TrimPrefix(string(head[:n]), `{"version":`), "%d", &v)
+	return v
 }
 
 // locate gets the replay cluster and salt from OpenDota. If OpenDota doesn't have the salt yet,

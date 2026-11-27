@@ -32,7 +32,7 @@ func main() {
 		log.Fatal(err)
 	}
 	began := time.Now()
-	tl, err := replay.Parse(raw, matchID)
+	tl, err := replay.Parse(raw, matchID, nil)
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -25,7 +25,13 @@ final class TimelineTests: XCTestCase {
                      "hp": [[-10, 1800], [0, 900]], "death": 0.5}],
       "wards": [{"type": "observer", "team": 2, "owner": 0, "x": 0, "y": 0, "start": -0.5, "end": 0.2}],
       "events": [{"t": 0.1, "type": "kill", "victim": 5, "killer": 0, "x": 1, "y": 1},
-                 {"t": 0.4, "type": "building", "victim": -1, "killer": -1, "name": "t1"}]
+                 {"t": 0.4, "type": "building", "victim": -1, "killer": -1, "name": "t1"}],
+      "casts": [{"t": -0.8, "caster": 0, "name": "item_blink", "kind": "point", "target": -1, "x": 10, "y": 20},
+                {"t": 0.1, "caster": 5, "name": "lion_impale", "kind": "unit", "target": 0, "x": 1, "y": 2},
+                {"t": 0.3, "caster": 0, "name": "grimstroke_dark_artistry", "kind": "vector", "target": -1,
+                 "x": 0, "y": 0, "x2": 900, "y2": 0},
+                {"t": 0.4, "caster": 0, "name": "sven_warcry", "kind": "weird", "target": -1, "x": 0, "y": 0, "radius": 700}],
+      "buffs": [{"slot": 5, "icon": "item_pipe", "kind": "barrier", "start": -0.5, "end": 0.2}]
     }
     """
 
@@ -82,6 +88,29 @@ final class TimelineTests: XCTestCase {
         XCTAssertEqual(pb.wards(at: 0.3).count, 0)
         XCTAssertEqual(pb.events(from: 0, to: 0.5).count, 2)
         XCTAssertEqual(pb.recentEvents(at: 0.5, window: 10, limit: 1).first?.type, "building")
+    }
+
+    func testCastsAndBuffs() throws {
+        let pb = try playback()
+        XCTAssertEqual(pb.timeline.casts.count, 4)
+        XCTAssertEqual(pb.timeline.casts[3].kind, .noTarget) // unknown kind falls back to none
+        XCTAssertEqual(pb.timeline.casts[3].radius, 700)
+        XCTAssertTrue(pb.timeline.casts[0].isItem)
+        XCTAssertEqual(pb.casts(at: 0.3, window: 0.5).map(\.name), ["lion_impale", "grimstroke_dark_artistry"])
+        XCTAssertEqual(pb.casts(at: -0.8, window: 1).map(\.name), ["item_blink"])
+        XCTAssertEqual(pb.casts(at: 5, window: 1).count, 0)
+        XCTAssertEqual(pb.buffs(slot: 5, at: 0).map(\.icon), ["item_pipe"])
+        XCTAssertEqual(pb.buffs(slot: 5, at: 0.2).count, 0)
+        XCTAssertEqual(pb.buffs(slot: 0, at: 0).count, 0)
+    }
+
+    func testOldTimelineHasNoCasts() throws {
+        var json = Self.json
+        json = json.replacingOccurrences(of: "\"casts\"", with: "\"oldCasts\"")
+        json = json.replacingOccurrences(of: "\"buffs\"", with: "\"oldBuffs\"")
+        let tl = try ReplayTimeline.decode(Data(json.utf8))
+        XCTAssertTrue(tl.casts.isEmpty)
+        XCTAssertTrue(tl.buffs.isEmpty)
     }
 
     func testTotals() throws {

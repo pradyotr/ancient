@@ -30,7 +30,15 @@ type Timeline struct {
 	Buildings []Building `json:"buildings"`
 	Wards     []Ward     `json:"wards"`
 	Events    []Event    `json:"events"`
+
+	// Added in version 2.
+	Casts []Cast `json:"casts"`
+	Buffs []Buff `json:"buffs"`
 }
+
+// TimelineVersion is the current format. Bump it when the format changes; timelines saved with an
+// older version are parsed again when the app asks for them.
+const TimelineVersion = 2
 
 // Unit kinds used in UnitFrames.
 const (
@@ -119,4 +127,34 @@ type Event struct {
 	Team    int    `json:"team,omitempty"` // team that did it
 	X       int32  `json:"x,omitempty"`
 	Y       int32  `json:"y,omitempty"`
+}
+
+// Cast is one use of an ability or item by a player's hero.
+//
+// Kind says how it was aimed:
+//   - "unit": at a unit. Target is the hero's slot (or -1 for a creep, building ...); X/Y is the
+//     target's position at cast time.
+//   - "point": at a point X/Y.
+//   - "vector": a vector-targeted spell from X/Y towards X2/Y2.
+//   - "none": no target. X/Y is the caster's position at cast time.
+type Cast struct {
+	T      float64 `json:"t"`
+	Caster int     `json:"caster"` // player slot
+	Name   string  `json:"name"`   // ability or item, e.g. lion_impale, item_blink
+	Kind   string  `json:"kind"`
+	Target int     `json:"target"`
+	X      int32   `json:"x"`
+	Y      int32   `json:"y"`
+	X2     int32   `json:"x2,omitempty"`
+	Y2     int32   `json:"y2,omitempty"`
+	Radius int     `json:"radius,omitempty"` // area of effect in world units, 0 if none or unknown
+}
+
+// Buff is a protective modifier on a hero, such as Aphotic Shield, a Pipe barrier or BKB.
+type Buff struct {
+	Slot  int     `json:"slot"`
+	Icon  string  `json:"icon"` // ability or item that gives it, e.g. item_pipe
+	Kind  string  `json:"kind"` // barrier, immune, save
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
 }

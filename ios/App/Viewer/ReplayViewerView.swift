@@ -15,7 +15,9 @@ struct ReplayViewerContainer: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let controller {
-                ReplayViewerView(controller: controller) { dismiss() }
+                ReplayViewerView(controller: controller, close: { dismiss() }, reload: { Task { await load() } })
+                    // A new controller (after an update) needs a new scene.
+                    .id(ObjectIdentifier(controller))
             } else if let error {
                 VStack(spacing: 12) {
                     ErrorBanner(message: error)
@@ -45,10 +47,14 @@ struct ReplayViewerContainer: View {
 struct ReplayViewerView: View {
     @ObservedObject var controller: ReplayController
     var close: () -> Void
+    /// Reloads the saved timeline (after it was downloaded again).
+    var reload: () -> Void = {}
 
     @EnvironmentObject var gameData: GameData
+    @EnvironmentObject var replays: ReplayStore
     @State private var scene: ReplayScene?
     @State private var showScoreboard = false
+    @AppStorage("replayHeroBarsHidden") private var heroBarsHidden = false
 
     var body: some View {
         GeometryReader { geo in
@@ -59,6 +65,9 @@ struct ReplayViewerView: View {
                 }
                 VStack(spacing: 6) {
                     topBar
+                    if controller.timeline.version < ReplayTimeline.currentVersion {
+                        updateBanner
+                    }
                     HStack(alignment: .top) {
                         heroColumn(team: 2)
                         Spacer()
@@ -118,6 +127,8 @@ struct ReplayViewerView: View {
             Menu {
                 Toggle("Creeps & neutrals", isOn: $controller.showCreeps)
                 Toggle("Wards", isOn: $controller.showWards)
+                Toggle("Spells & buffs", isOn: $controller.showSpells)
+                Toggle("Hero bars", isOn: Binding(get: { !heroBarsHidden }, set: { heroBarsHidden = !$0 }))
                 Button("Scoreboard") { showScoreboard = true }
             } label: {
                 Image(systemName: "slider.horizontal.3").font(.headline).frame(width: 34, height: 34)
@@ -129,7 +140,27 @@ struct ReplayViewerView: View {
 
     // MARK: Hero columns
 
+    @ViewBuilder
     private func heroColumn(team: Int) -> some View {
+        let color = team == 2 ? Theme.radiant : Theme.dire
+        if heroBarsHidden {
+            // Collapsed: a small tab that brings the bars back.
+            Button { withAnimation(.easeInOut(duration: 0.2)) { heroBarsHidden = false } } label: {
+                HStack(spacing: 3) {
+                    Circle().fill(color).frame(width: 6, height: 6)
+                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
+        } else {
+            expandedHeroColumn(team: team, color: color)
+        }
+    }
+
+    private func expandedHeroColumn(team: Int, color: Color) -> some View {
         let t = controller.clock
         return VStack(spacing: 4) {
             ForEach(Array(controller.timeline.players.enumerated()).filter { $0.element.team == team }, id: \.offset) { i, p in
@@ -140,18 +171,58 @@ struct ReplayViewerView: View {
                             .grayscale(h.alive ? 0 : 1)
                             .opacity(h.alive ? 1 : 0.5)
                         GeometryReader { g in
-                            Rectangle().fill(Color.green).frame(width: g.size.width * h.hpFraction, height: 2)
+                            ZStack(alignment: .leading) {
+                                Rectangle().fill(Color.black.opacity(0.6))
+                                Rectangle().fill(color).frame(width: g.size.width * h.hpFraction)
+                            }
                         }
-                        .frame(height: 2)
+                        .frame(height: 3)
                     }
                     .overlay(RoundedRectangle(cornerRadius: 4)
                         .stroke(controller.selected == i ? Color.white : Color.clear, lineWidth: 1.5))
                 }
                 .buttonStyle(.plain)
             }
+            Button { withAnimation(.easeInOut(duration: 0.2)) { heroBarsHidden = true } } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(maxWidth: .infinity, minHeight: 14)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white.opacity(0.8))
         }
         .padding(4)
+        .frame(width: 22 * 16 / 9 + 8)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.6), lineWidth: 1))
+    }
+
+    // MARK: Update banner
+
+    /// Shown for timelines saved before spells were added.
+    private var updateBanner: some View {
+        let id = controller.timeline.matchId
+        let status = replays.progress[id]
+        return HStack(spacing: 8) {
+            Image(systemName: "sparkles").foregroundStyle(Theme.gold)
+            if let status, status.state == "failed" || status.state == "expired" {
+                Text(status.message ?? "Couldn't update this replay").font(.caption).lineLimit(2)
+            } else if replays.isDownloading(id) {
+                ProgressView().controlSize(.small)
+                Text(status?.state == "downloading" ? "Parsing replay \(Int((status?.progress ?? 0) * 100))%" : "Updating…")
+                    .font(.caption)
+            } else {
+                Text("Saved before spells were added").font(.caption)
+                Button("Update") { replays.redownload(id) { reload() } }
+                    .font(.caption.bold())
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(.ultraThinMaterial, in: Capsule())
+        .foregroundStyle(.white)
     }
 
     // MARK: Kill feed

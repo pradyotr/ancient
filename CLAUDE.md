@@ -16,7 +16,7 @@ Two parts:
   4. It decompresses and parses as one stream with manta (`parse.go`). The .dem never touches the disk.
   5. It writes `data/timelines/{id}.json.gz`, about 1.2 MB for a 45-minute game.
   6. The app polls `GET /api/replays/{id}`, then downloads the timeline and keeps it gzipped (`ReplayStore`, `Gzip.swift`).
-- **Timeline format:** `server/internal/replay/timeline.go` and `ios/Packages/AncientCore/Sources/AncientCore/Timeline.swift` must match. Hero frames every 0.5 s and unit frames every 1 s, in columnar arrays. Buildings, wards and events are separate lists. If you change the format, bump `Version` and update both sides and the tests.
+- **Timeline format:** `server/internal/replay/timeline.go` and `ios/Packages/AncientCore/Sources/AncientCore/Timeline.swift` must match. Hero frames every 0.5 s and unit frames every 1 s, in columnar arrays. Buildings, wards and events are separate lists. Since version 2 there are also `casts` (ability and item uses, aimed from `CDOTAUserMsg_SpectatorPlayerUnitOrders` matched to combat-log casts; AoE radius from OpenDota constants) and `buffs` (barrier / BKB / save modifiers from the combat log, see `spells.go`). If you change the format, bump `TimelineVersion` and `ReplayTimeline.currentVersion` and update both sides and the tests. The server re-parses older saved timelines when the app asks again; the viewer offers an "Update" button for them.
 - **Game clock:** use `p.NetTick` for time, not `p.Tick`. NetTick/30 equals combat log timestamps; the demo tick is about 24 s off. Clock = (NetTick − pausedTicks)/30 − m_flGameStartTime.
 - **Players:** found through `CDOTA_PlayerResource.m_vecPlayerTeamData.NNNN.m_hSelectedHero`. That handle skips illusions. Per-player stats (net worth, LH, XP) come from `CDOTA_DataRadiant/Dire.m_vecDataTeam`, matched by steam id. Combat log player ids match the hero's `m_iPlayerID`, not the resource index.
 - **Map:** `ios/App/Resources/dota_map.jpg` is the in-game overview (`materials/overviews/dota_psd_8b4a9409.vtex_c` from `pak01_dir.vpk`, 1024×1024 RGBA8888). `MapGeometry.current` holds the world bounds it covers, calibrated against fountains and towers. When Valve changes the map, extract the new overview and recalibrate by drawing building positions from a timeline over the image.
@@ -40,5 +40,5 @@ Oracle Cloud Always Free Ampere VM with Docker Compose and Caddy, using an sslip
 ## Known limitations / next steps
 
 - The map is the 1024 px in-game overview, so it gets soft when you zoom in a lot. Better: render a high-res top-down map from `maps/dota.vpk` with Source 2 Viewer. Running that tool needs the user's permission.
-- There is no fog of war, there are no ability or spell effects, and there is no hero-to-hero damage view in the viewer.
+- There is no fog of war and no hero-to-hero damage view in the viewer. Spells are shown as icons, lines and areas, not real effects; vector spells use a fixed 900-unit length when the drag was shorter.
 - Timelines stay on the server forever. Add cleanup if the disk fills up.

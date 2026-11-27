@@ -52,7 +52,7 @@ func TestParseReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tl, err := Parse(raw, 1)
+	tl, err := Parse(raw, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,5 +81,60 @@ func TestParseReplay(t *testing.T) {
 	}
 	if kills == 0 {
 		t.Error("no kills found")
+	}
+	if tl.Version != TimelineVersion {
+		t.Errorf("version %d", tl.Version)
+	}
+	kinds := map[string]int{}
+	for _, c := range tl.Casts {
+		kinds[c.Kind]++
+		if c.Caster < 0 || c.Caster > 9 || c.Name == "" {
+			t.Fatalf("bad cast %+v", c)
+		}
+	}
+	t.Logf("casts %d by kind %v, buffs %d", len(tl.Casts), kinds, len(tl.Buffs))
+	if kinds["unit"] == 0 || kinds["point"] == 0 || kinds["none"] == 0 {
+		t.Errorf("expected unit, point and no-target casts, got %v", kinds)
+	}
+	for _, b := range tl.Buffs {
+		if b.End < b.Start || b.Icon == "" {
+			t.Errorf("bad buff %+v", b)
+		}
+	}
+}
+
+func TestLoadSpellRadii(t *testing.T) {
+	abilities := []byte(`{
+	  "alchemist_acid_spray": {"behavior": ["Point Target", "AOE"], "attrib": [{"key": "radius", "value": ["350", "400", "450", "500"]}, {"key": "abilitycastrange", "value": "900"}]},
+	  "mirana_starfall": {"behavior": "No Target", "attrib": [{"key": "starfall_radius", "value": "675"}, {"key": "starfall_secondary_radius", "value": "675"}]},
+	  "enigma_black_hole": {"attrib": [{"key": "vision_radius", "value": "800"}, {"key": "radius", "value": "420"}]},
+	  "lion_impale": {"attrib": [{"key": "width", "value": "140"}]}
+	}`)
+	items := []byte(`{
+	  "crimson_guard": {"behavior": ["Instant Cast", "No Target"], "attrib": [{"key": "bonus_aoe_radius", "value": "1200"}, {"key": "aura_radius", "value": "1200"}]},
+	  "black_king_bar": {"behavior": "No Target", "attrib": [{"key": "duration", "value": "9 / 8 / 7"}]}
+	}`)
+	r := LoadSpellRadii(abilities, items)
+	for name, want := range map[string]int{"alchemist_acid_spray": 400, "mirana_starfall": 675, "enigma_black_hole": 420,
+		"lion_impale": 0, "item_crimson_guard": 1200, "item_black_king_bar": 0} {
+		if got := r.at(name, 2); got != want {
+			t.Errorf("%s: got %d, want %d", name, got, want)
+		}
+	}
+	if got := r.at("alchemist_acid_spray", 9); got != 500 {
+		t.Errorf("level clamp: got %d", got)
+	}
+}
+
+func TestVectorEnd(t *testing.T) {
+	// A real drag keeps its direction and is drawn at least vectorLength long.
+	x2, y2 := vectorEnd(Cast{X: 0, Y: 0, X2: 100, Y2: 0}, -500, 0)
+	if x2 != int32(vectorLength) || y2 != 0 {
+		t.Errorf("drag: got %d,%d", x2, y2)
+	}
+	// A quick cast (no drag) points away from the caster.
+	x2, y2 = vectorEnd(Cast{X: 0, Y: 0, X2: 1, Y2: 2}, 0, -300)
+	if x2 != 0 || y2 != int32(vectorLength) {
+		t.Errorf("quick cast: got %d,%d", x2, y2)
 	}
 }
