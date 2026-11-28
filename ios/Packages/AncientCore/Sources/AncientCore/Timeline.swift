@@ -21,13 +21,16 @@ public struct ReplayTimeline: Codable, Sendable {
     public var casts: [SpellCast]
     /// Protective modifiers on heroes, in start order (version 2+).
     public var buffs: [HeroBuff]
+    /// All and team chat, in time order (version 3+).
+    public var chat: [ChatLine]
 
-    /// The format the backend writes now. Older timelines have no spells; download them again to get them.
-    public static let currentVersion = 2
+    /// The format the backend writes now. Older timelines lack spells (v1) or abilities, chat and
+    /// streaks (v2); download them again to get them.
+    public static let currentVersion = 3
 
     enum CodingKeys: String, CodingKey {
         case version, matchId, gameBuild, start, interval, frames, end, players
-        case unitInterval, unitStride, unitFrames, buildings, wards, events, casts, buffs
+        case unitInterval, unitStride, unitFrames, buildings, wards, events, casts, buffs, chat
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,6 +53,7 @@ public struct ReplayTimeline: Codable, Sendable {
         events = try c.decodeIfPresent([ReplayEvent].self, forKey: .events) ?? []
         casts = try c.decodeIfPresent([SpellCast].self, forKey: .casts) ?? []
         buffs = try c.decodeIfPresent([HeroBuff].self, forKey: .buffs) ?? []
+        chat = try c.decodeIfPresent([ChatLine].self, forKey: .chat) ?? []
     }
 }
 
@@ -77,12 +81,14 @@ public struct TimelinePlayer: Codable, Sendable {
     public var deaths: [Int32]
     public var assists: [Int32]
     public var items: [ItemState]
+    /// Visible abilities over time (version 3+).
+    public var abilities: [AbilityState]
 
     public var isRadiant: Bool { team == 2 }
 
     enum CodingKeys: String, CodingKey {
         case slot, team, accountId, name, heroId, heroName, x, y, hp, maxHp, mana, maxMana, level, alive
-        case netWorth, gold, xp, lastHits, denies, kills, deaths, assists, items
+        case netWorth, gold, xp, lastHits, denies, kills, deaths, assists, items, abilities
     }
 
     public init(from decoder: Decoder) throws {
@@ -102,6 +108,62 @@ public struct TimelinePlayer: Codable, Sendable {
         lastHits = try arr(.lastHits); denies = try arr(.denies)
         kills = try arr(.kills); deaths = try arr(.deaths); assists = try arr(.assists)
         items = try c.decodeIfPresent([ItemState].self, forKey: .items) ?? []
+        abilities = try c.decodeIfPresent([AbilityState].self, forKey: .abilities) ?? []
+    }
+}
+
+/// A hero's visible abilities from `t` on, in slot order. Talents and hidden abilities are left out.
+public struct AbilityState: Codable, Sendable {
+    public var t: Double
+    public var slots: [AbilitySlot]
+
+    enum CodingKeys: String, CodingKey { case t, slots }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        t = try c.decode(Double.self, forKey: .t)
+        slots = try c.decodeIfPresent([AbilitySlot].self, forKey: .slots) ?? []
+    }
+}
+
+public struct AbilitySlot: Codable, Sendable, Equatable {
+    /// e.g. "lion_impale".
+    public var name: String
+    public var level: Int
+    /// A spell Rubick has stolen.
+    public var stolen: Bool
+
+    enum CodingKeys: String, CodingKey { case name, level, stolen }
+
+    public init(name: String, level: Int, stolen: Bool = false) {
+        self.name = name
+        self.level = level
+        self.stolen = stolen
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        level = try c.decodeIfPresent(Int.self, forKey: .level) ?? 0
+        stolen = try c.decodeIfPresent(Bool.self, forKey: .stolen) ?? false
+    }
+}
+
+/// One chat line. `channel` is "all" or "team".
+public struct ChatLine: Codable, Sendable, Equatable {
+    public var t: Double
+    public var slot: Int
+    public var channel: String
+    public var text: String
+
+    enum CodingKeys: String, CodingKey { case t, slot, channel, text }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        t = try c.decode(Double.self, forKey: .t)
+        slot = try c.decodeIfPresent(Int.self, forKey: .slot) ?? -1
+        channel = try c.decodeIfPresent(String.self, forKey: .channel) ?? "all"
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
     }
 }
 
@@ -149,7 +211,7 @@ public struct TimelineWard: Codable, Sendable {
 
 public struct ReplayEvent: Codable, Sendable {
     public var t: Double
-    public var type: String // kill, building, roshan, tormentor, firstblood, buyback
+    public var type: String // kill, building, roshan, tormentor, firstblood, buyback, multikill, streak
     public var victim: Int
     public var killer: Int
     public var assists: [Int]?
@@ -157,6 +219,10 @@ public struct ReplayEvent: Codable, Sendable {
     public var team: Int?
     public var x: Int32?
     public var y: Int32?
+    /// multikill: 2 double kill ... 5 rampage. streak: 3 killing spree ... 10 beyond godlike.
+    public var count: Int?
+
+    public var isStreak: Bool { type == "multikill" || type == "streak" }
 }
 
 /// One use of an ability or item by a player's hero (server: Cast).

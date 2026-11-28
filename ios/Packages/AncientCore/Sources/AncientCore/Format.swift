@@ -74,3 +74,53 @@ public struct MapGeometry: Sendable {
         ((x - minX) / width, (maxY - y) / height)
     }
 }
+
+/// Announcer names for multi-kill and kill-streak events.
+public enum Streaks {
+    public static func name(_ e: ReplayEvent) -> String? {
+        let n = e.count ?? 0
+        switch e.type {
+        case "multikill":
+            switch n {
+            case 2: return "Double Kill"
+            case 3: return "Triple Kill"
+            case 4: return "Ultra Kill"
+            default: return n >= 5 ? "Rampage!" : nil
+            }
+        case "streak":
+            switch n {
+            case 3: return "Killing Spree"
+            case 4: return "Dominating"
+            case 5: return "Mega Kill"
+            case 6: return "Unstoppable"
+            case 7: return "Wicked Sick"
+            case 8: return "Monster Kill"
+            case 9: return "Godlike"
+            default: return n >= 10 ? "Beyond Godlike" : nil
+            }
+        default:
+            return nil
+        }
+    }
+
+    /// 0 (smallest) to 5 (rampage / beyond godlike), for size and colour.
+    public static func tier(_ e: ReplayEvent) -> Int {
+        let n = e.count ?? 0
+        if e.type == "multikill" {
+            switch n {
+            case ...2: return 1
+            case 3: return 2
+            case 4: return 4
+            default: return 5
+            }
+        }
+        switch n {
+        case ...4: return 0
+        case 5...6: return 1
+        case 7: return 2
+        case 8: return 3
+        case 9: return 4
+        default: return 5
+        }
+    }
+}

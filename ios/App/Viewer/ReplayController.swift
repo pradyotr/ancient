@@ -22,6 +22,15 @@ final class ReplayController: ObservableObject {
     @Published var showWards = true
     @Published var showSpells = true
 
+    /// Multi-kill and kill-streak announcements to show now. The overlay removes each one when it is done.
+    @Published var banners: [StreakBanner] = []
+    private var nextBannerID = 0
+
+    struct StreakBanner: Identifiable {
+        let id: Int
+        let event: ReplayEvent
+    }
+
     /// Set when the UI wants the camera to jump somewhere (world coordinates).
     var pendingCameraTarget: CGPoint?
     private var lastPublish: Double = -.infinity
@@ -41,7 +50,16 @@ final class ReplayController: ObservableObject {
     /// Called by the scene each frame.
     func advance(by dt: Double) {
         guard isPlaying else { return }
+        let prev = time
         time = min(time + dt * speed, playback.end)
+        // Announce streaks that playback just passed (not ones skipped over by a seek).
+        if time - prev >= 0, time - prev <= 30 {
+            for e in playback.events(from: prev, to: time) where e.isStreak && Streaks.name(e) != nil {
+                banners.append(StreakBanner(id: nextBannerID, event: e))
+                nextBannerID += 1
+                if banners.count > 3 { banners.removeFirst(banners.count - 3) }
+            }
+        }
         if time >= playback.end { isPlaying = false }
         publishIfNeeded()
     }
@@ -54,6 +72,7 @@ final class ReplayController: ObservableObject {
     }
 
     func seek(_ t: Double) {
+        if !banners.isEmpty { banners.removeAll() }
         time = playback.clamp(t)
         publishIfNeeded(force: true)
     }
@@ -84,6 +103,10 @@ final class ReplayController: ObservableObject {
             following = false
             pendingCameraTarget = CGPoint(x: Double(x), y: Double(y))
         }
+    }
+
+    func removeBanner(_ id: Int) {
+        banners.removeAll { $0.id == id }
     }
 
     func playerIndex(slot: Int) -> Int? {

@@ -86,6 +86,25 @@ public struct Playback: Sendable {
         return best >= 0 ? states[best].slots : []
     }
 
+    /// The hero's visible abilities at t.
+    public func abilities(_ playerIndex: Int, at t: Double) -> [AbilitySlot] {
+        let states = timeline.players[playerIndex].abilities
+        var lo = 0, hi = states.count - 1, best = -1
+        while lo <= hi {
+            let mid = (lo + hi) / 2
+            if states[mid].t <= t { best = mid; lo = mid + 1 } else { hi = mid - 1 }
+        }
+        return best >= 0 ? states[best].slots : []
+    }
+
+    /// The last `limit` chat lines at or before t, oldest first.
+    public func chat(at t: Double, limit: Int) -> [ChatLine] {
+        let all = timeline.chat
+        var end = all.count
+        while end > 0, all[end - 1].t > t { end -= 1 }
+        return Array(all[max(0, end - limit)..<end])
+    }
+
     /// Units at t, interpolated between unit frames when a unit keeps its order and kind.
     /// Unit frames have no ids, so units are only matched when the two frames have the same count;
     /// otherwise the earlier frame is shown as is.

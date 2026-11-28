@@ -113,6 +113,44 @@ final class TimelineTests: XCTestCase {
         XCTAssertTrue(tl.buffs.isEmpty)
     }
 
+    func testVersion3AbilitiesChatAndStreaks() throws {
+        var json = Self.json
+        json = json.replacingOccurrences(of: "\"items\": [{\"t\": -1,", with: """
+        "abilities": [{"t": -1, "slots": [{"name": "antimage_mana_break", "level": 0}]},
+                      {"t": 0, "slots": [{"name": "antimage_mana_break", "level": 1},
+                                         {"name": "lion_impale", "level": 2, "stolen": true}]}],
+        "items": [{"t": -1,
+        """)
+        json = json.replacingOccurrences(of: "\"buffs\": [", with: """
+        "chat": [{"t": -0.5, "slot": 0, "channel": "all", "text": "gl hf"},
+                 {"t": 0.2, "slot": 5, "channel": "team", "text": "mid"}],
+        "buffs": [
+        """)
+        json = json.replacingOccurrences(of: "{\"t\": 0.4, \"type\": \"building\"", with: """
+        {"t": 0.2, "type": "multikill", "victim": -1, "killer": 0, "team": 2, "count": 3},
+        {"t": 0.3, "type": "streak", "victim": -1, "killer": 0, "team": 2, "count": 10},
+        {"t": 0.4, "type": "building"
+        """)
+        let pb = Playback(try ReplayTimeline.decode(Data(json.utf8)))
+        XCTAssertEqual(pb.abilities(0, at: -2), [])
+        XCTAssertEqual(pb.abilities(0, at: -0.5).map(\.level), [0])
+        XCTAssertEqual(pb.abilities(0, at: 0.3),
+                       [AbilitySlot(name: "antimage_mana_break", level: 1), AbilitySlot(name: "lion_impale", level: 2, stolen: true)])
+        XCTAssertEqual(pb.abilities(1, at: 0), [])
+        XCTAssertEqual(pb.chat(at: -1, limit: 5).count, 0)
+        XCTAssertEqual(pb.chat(at: 0, limit: 5).map(\.text), ["gl hf"])
+        XCTAssertEqual(pb.chat(at: 1, limit: 1).map(\.channel), ["team"])
+        let streaks = pb.timeline.events.filter(\.isStreak)
+        XCTAssertEqual(streaks.count, 2)
+        XCTAssertEqual(streaks.compactMap(Streaks.name), ["Triple Kill", "Beyond Godlike"])
+        XCTAssertEqual(streaks.map(Streaks.tier), [2, 5])
+        XCTAssertNil(Streaks.name(pb.timeline.events[0]))
+        // Version 2 timelines have none of it.
+        let old = try playback()
+        XCTAssertTrue(old.timeline.chat.isEmpty)
+        XCTAssertTrue(old.timeline.players[0].abilities.isEmpty)
+    }
+
     func testTotals() throws {
         let pb = try playback()
         XCTAssertEqual(pb.totals(team: 2, at: 0).kills, 1)

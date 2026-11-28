@@ -55,6 +55,7 @@ struct ReplayViewerView: View {
     @State private var scene: ReplayScene?
     @State private var showScoreboard = false
     @AppStorage("replayHeroBarsHidden") private var heroBarsHidden = false
+    @AppStorage("replayChatHidden") private var chatHidden = false
 
     var body: some View {
         GeometryReader { geo in
@@ -75,6 +76,12 @@ struct ReplayViewerView: View {
                         heroColumn(team: 3)
                     }
                     Spacer()
+                    if !chatHidden {
+                        HStack {
+                            ChatPanel(controller: controller)
+                            Spacer(minLength: 0)
+                        }
+                    }
                     if let sel = controller.selected {
                         HeroCard(controller: controller, index: sel)
                             .frame(maxWidth: 460)
@@ -83,6 +90,10 @@ struct ReplayViewerView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 4)
+                StreakBanners(controller: controller)
+                    .padding(.top, 52)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .allowsHitTesting(false)
             }
             .onAppear {
                 if scene == nil {
@@ -109,6 +120,7 @@ struct ReplayViewerView: View {
                 Image(systemName: "xmark").font(.headline).frame(width: 34, height: 34)
             }
             .background(.ultraThinMaterial, in: Circle())
+            chatToggle
             Spacer()
             HStack(spacing: 12) {
                 Text("\(r.kills)").font(.title3.bold()).foregroundStyle(Theme.radiant)
@@ -129,6 +141,7 @@ struct ReplayViewerView: View {
                 Toggle("Wards", isOn: $controller.showWards)
                 Toggle("Spells & buffs", isOn: $controller.showSpells)
                 Toggle("Hero bars", isOn: Binding(get: { !heroBarsHidden }, set: { heroBarsHidden = !$0 }))
+                Toggle("Chat", isOn: Binding(get: { !chatHidden }, set: { chatHidden = !$0 }))
                 Button("Scoreboard") { showScoreboard = true }
             } label: {
                 Image(systemName: "slider.horizontal.3").font(.headline).frame(width: 34, height: 34)
@@ -136,6 +149,23 @@ struct ReplayViewerView: View {
             .background(.ultraThinMaterial, in: Circle())
         }
         .foregroundStyle(.white)
+    }
+
+    /// Shows or hides the chat panel. A dot means new chat in the last 10 game seconds while it is hidden.
+    private var chatToggle: some View {
+        let last = controller.playback.chat(at: controller.clock, limit: 1).last
+        let unread = chatHidden && (last.map { controller.clock - $0.t < 10 } ?? false)
+        return Button { chatHidden.toggle() } label: {
+            Image(systemName: chatHidden ? "bubble.left" : "bubble.left.fill")
+                .font(.subheadline)
+                .frame(width: 34, height: 34)
+        }
+        .background(.ultraThinMaterial, in: Circle())
+        .overlay(alignment: .topTrailing) {
+            if unread {
+                Circle().fill(Theme.accent).frame(width: 9, height: 9)
+            }
+        }
     }
 
     // MARK: Hero columns
@@ -213,7 +243,8 @@ struct ReplayViewerView: View {
                 Text(status?.state == "downloading" ? "Parsing replay \(Int((status?.progress ?? 0) * 100))%" : "Updating…")
                     .font(.caption)
             } else {
-                Text("Saved before spells were added").font(.caption)
+                Text(controller.timeline.version < 2 ? "Saved before spells were added"
+                     : "Update to get chat, kill streaks and spell levels").font(.caption)
                 Button("Update") { replays.redownload(id) { reload() } }
                     .font(.caption.bold())
                     .buttonStyle(.borderedProminent)
@@ -228,7 +259,9 @@ struct ReplayViewerView: View {
     // MARK: Kill feed
 
     private var killFeed: some View {
-        let events = controller.playback.recentEvents(at: controller.clock, window: 12, limit: 4)
+        // Multi-kills and streaks get banners instead.
+        let events = Array(controller.playback.recentEvents(at: controller.clock, window: 12, limit: 10)
+            .filter { !$0.isStreak }.prefix(4))
         return VStack(alignment: .trailing, spacing: 3) {
             ForEach(Array(events.enumerated()), id: \.offset) { _, e in
                 EventLine(controller: controller, event: e)
@@ -447,6 +480,8 @@ struct HeroCard: View {
                 Spacer().frame(width: 6)
                 ItemIcon(name: items.count > 10 ? items[10] : "", size: 20).clipShape(Circle())
             }
+            AbilityRow(abilities: controller.playback.abilities(index, at: controller.clock),
+                       version: controller.timeline.version, heroName: p.heroName)
             if !h.alive {
                 Text("Dead").font(.caption.bold()).foregroundStyle(Theme.loss)
             }
