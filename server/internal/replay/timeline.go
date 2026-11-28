@@ -34,11 +34,14 @@ type Timeline struct {
 	// Added in version 2.
 	Casts []Cast `json:"casts"`
 	Buffs []Buff `json:"buffs"`
+
+	// Added in version 3: all and team chat, in time order.
+	Chat []ChatMessage `json:"chat"`
 }
 
 // TimelineVersion is the current format. Bump it when the format changes; timelines saved with an
 // older version are parsed again when the app asks for them.
-const TimelineVersion = 2
+const TimelineVersion = 3
 
 // Unit kinds used in UnitFrames.
 const (
@@ -82,6 +85,30 @@ type Player struct {
 
 	// Inventory changes. Each entry is the full inventory from that time on.
 	Items []ItemState `json:"items"`
+
+	// Ability changes (version 3). Each entry is the full list of visible abilities from that time on.
+	Abilities []AbilityState `json:"abilities"`
+}
+
+// AbilityState is a hero's visible abilities from time T until the next AbilityState, in slot order.
+// Talents and hidden abilities are left out. Stolen marks spells Rubick has stolen.
+type AbilityState struct {
+	T     float64       `json:"t"`
+	Slots []AbilitySlot `json:"slots"`
+}
+
+type AbilitySlot struct {
+	Name   string `json:"name"` // e.g. lion_impale, rubick_spell_steal
+	Level  int    `json:"level"`
+	Stolen bool   `json:"stolen,omitempty"`
+}
+
+// ChatMessage is one chat line from a player.
+type ChatMessage struct {
+	T       float64 `json:"t"`
+	Slot    int     `json:"slot"`
+	Channel string  `json:"channel"` // all, team
+	Text    string  `json:"text"`
 }
 
 // ItemState is a hero's inventory from time T until the next ItemState.
@@ -117,8 +144,9 @@ type Ward struct {
 
 // Event is something to mark on the timeline and show in the kill feed.
 type Event struct {
-	T    float64 `json:"t"`
-	Type string  `json:"type"` // kill, building, roshan, tormentor, firstblood, buyback, aegis
+	T float64 `json:"t"`
+	// kill, building, roshan, tormentor, firstblood, buyback, and (version 3) multikill, streak.
+	Type string `json:"type"`
 	// Player slots involved, -1 if none (e.g. the killer was a tower or creep).
 	Victim  int    `json:"victim"`
 	Killer  int    `json:"killer"`
@@ -127,6 +155,8 @@ type Event struct {
 	Team    int    `json:"team,omitempty"` // team that did it
 	X       int32  `json:"x,omitempty"`
 	Y       int32  `json:"y,omitempty"`
+	// multikill: 2 double kill, 3 triple, 4 ultra, 5 rampage. streak: 3 killing spree ... 10 beyond godlike.
+	Count int `json:"count,omitempty"`
 }
 
 // Cast is one use of an ability or item by a player's hero.

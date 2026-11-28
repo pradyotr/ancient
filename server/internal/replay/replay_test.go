@@ -2,6 +2,8 @@ package replay
 
 import (
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"testing"
@@ -56,6 +58,13 @@ func TestParseReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// TIMELINE_OUT writes the parsed timeline as JSON, e.g. to test the apps' decoders on real data.
+	if out := os.Getenv("TIMELINE_OUT"); out != "" {
+		b, _ := json.Marshal(tl)
+		if err := os.WriteFile(out, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if len(tl.Players) != 10 {
 		t.Errorf("got %d players, want 10", len(tl.Players))
 	}
@@ -95,6 +104,41 @@ func TestParseReplay(t *testing.T) {
 	t.Logf("casts %d by kind %v, buffs %d", len(tl.Casts), kinds, len(tl.Buffs))
 	if kinds["unit"] == 0 || kinds["point"] == 0 || kinds["none"] == 0 {
 		t.Errorf("expected unit, point and no-target casts, got %v", kinds)
+	}
+	streaks := map[string]int{}
+	for _, e := range tl.Events {
+		if e.Type == "multikill" || e.Type == "streak" {
+			streaks[fmt.Sprintf("%s%d", e.Type, e.Count)]++
+			if e.Killer < 0 || e.Count < 2 {
+				t.Errorf("bad streak event %+v", e)
+			}
+		}
+	}
+	channels := map[string]int{}
+	for _, c := range tl.Chat {
+		channels[c.Channel]++
+	}
+	t.Logf("streak events %v, chat %d by channel %v", streaks, len(tl.Chat), channels)
+	for k, c := range tl.Chat {
+		if k < 8 {
+			t.Logf("chat %.0fs slot %d %s: %s", c.T, c.Slot, c.Channel, c.Text)
+		}
+	}
+	for _, p := range tl.Players {
+		if len(p.Abilities) == 0 {
+			t.Errorf("slot %d (%s): no abilities", p.Slot, p.HeroName)
+			continue
+		}
+		last := p.Abilities[len(p.Abilities)-1]
+		desc := []string{}
+		for _, a := range last.Slots {
+			s := fmt.Sprintf("%s:%d", a.Name, a.Level)
+			if a.Stolen {
+				s += "(stolen)"
+			}
+			desc = append(desc, s)
+		}
+		t.Logf("slot %d %s: %d ability changes, last %v", p.Slot, p.HeroName, len(p.Abilities), desc)
 	}
 	for _, b := range tl.Buffs {
 		if b.End < b.Start || b.Icon == "" {

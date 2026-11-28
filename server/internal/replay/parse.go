@@ -47,6 +47,8 @@ func Parse(r io.Reader, matchID int64, radii SpellRadii) (*Timeline, error) {
 	p.OnEntity(x.onEntity)
 	p.Callbacks.OnCMsgDOTACombatLogEntry(x.onCombatLog)
 	p.Callbacks.OnCDOTAUserMsg_SpectatorPlayerUnitOrders(x.onOrder)
+	p.Callbacks.OnCDOTAUserMsg_ChatMessage(x.onChatMessage)
+	p.Callbacks.OnCUserMessageSayText2(x.onSayText2)
 
 	if err := p.Start(); err != nil {
 		return nil, fmt.Errorf("parse replay: %w", err)
@@ -81,6 +83,7 @@ type extractor struct {
 	nextUnitFrame float64
 	started       bool
 	lastItems     [][]string
+	lastAbilities [][]AbilitySlot
 
 	radii        SpellRadii
 	slotByEntity map[int32]int             // real hero entity index -> slot
@@ -434,6 +437,7 @@ func (x *extractor) setupPlayers() bool {
 	}
 	// cands is sorted Radiant first, so Players is already in slot order and resIndex/steamIDs line up.
 	x.lastItems = make([][]string, len(x.tl.Players))
+	x.lastAbilities = make([][]AbilitySlot, len(x.tl.Players))
 	x.orders = make([]map[string]pendingOrder, len(x.tl.Players))
 	x.vectors = make([]map[string]vectorPoint, len(x.tl.Players))
 	for i := range x.orders {
@@ -488,6 +492,7 @@ func (x *extractor) sampleHeroes() {
 				x.slotByHero[name] = pl.Slot
 			}
 			x.sampleItems(i, hero, t)
+			x.sampleAbilities(i, hero, t)
 		} else if n := len(pl.X); n > 0 {
 			px, py = float64(pl.X[n-1]), float64(pl.Y[n-1])
 		}
@@ -686,6 +691,10 @@ func (x *extractor) onCombatLog(m *dota.CMsgDOTACombatLogEntry) error {
 			slot = s
 		}
 		x.tl.Events = append(x.tl.Events, Event{T: t, Type: "buyback", Victim: -1, Killer: slot})
+	case dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_MULTIKILL:
+		x.addStreak(m, t, "multikill")
+	case dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_KILLSTREAK:
+		x.addStreak(m, t, "streak")
 	case dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_ABILITY, dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_ITEM:
 		x.addCast(m, t)
 	case dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_MODIFIER_ADD:
@@ -718,4 +727,5 @@ func (x *extractor) finish() {
 	}
 	sort.SliceStable(x.tl.Casts, func(a, b int) bool { return x.tl.Casts[a].T < x.tl.Casts[b].T })
 	sort.SliceStable(x.tl.Buffs, func(a, b int) bool { return x.tl.Buffs[a].Start < x.tl.Buffs[b].Start })
+	sort.SliceStable(x.tl.Chat, func(a, b int) bool { return x.tl.Chat[a].T < x.tl.Chat[b].T })
 }
