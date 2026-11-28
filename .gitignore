@@ -17,3 +17,14 @@ deploy/.env
 Thumbs.db
 # Claude local settings
 .claude/settings.local.json
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+*.keystore
+*.jks
+*.apk
+android/*.zip
+android/.kotlin/
