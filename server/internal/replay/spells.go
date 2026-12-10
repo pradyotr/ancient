@@ -39,7 +39,11 @@ func LoadSpellRadii(abilities, items []byte) SpellRadii {
 					keys = append(keys, a.Key)
 				}
 			}
-			if r := pickRadius(keys, values, prefix != "" && noTarget); len(r) > 0 {
+			r := pickRadius(keys, values, prefix != "" && noTarget)
+			if key, ok := radiusKey[prefix+name]; ok {
+				r = values[key] // "" gives nil: no area
+			}
+			if len(r) > 0 {
 				out[prefix+name] = r
 			}
 		}
@@ -47,6 +51,13 @@ func LoadSpellRadii(abilities, items []byte) SpellRadii {
 	load(abilities, "")
 	load(items, "item_")
 	return out
+}
+
+// radiusKey names the attribute to use for spells that pickRadius gets wrong. An empty key means
+// the spell gets no area.
+var radiusKey = map[string]string{
+	"bex_eldritch_grasp": "tentacle_range", // grabs every enemy this close to the target
+	"bex_shriek":         "",               // a cone; radial_blast_radius is only for the ultimate form
 }
 
 // pickRadius chooses the attribute that best describes a spell's area: a known area key first, then
@@ -297,6 +308,9 @@ func (x *extractor) onModifier(m *dota.CMsgDOTACombatLogEntry, t float64, added 
 	mod := x.combatName(m.GetInflictorName())
 	info, ok := buffModifiers[mod]
 	if !ok {
+		info, mod, ok = selfBuff(mod, x.combatName(m.GetAttackerName()), x.combatName(m.GetTargetName()))
+	}
+	if !ok {
 		return
 	}
 	slot, ok := x.slotByHero[x.combatName(m.GetTargetName())]
@@ -316,6 +330,23 @@ func (x *extractor) onModifier(m *dota.CMsgDOTACombatLogEntry, t float64, added 
 		x.tl.Buffs[i].End = t
 		delete(x.openBuffs, key)
 	}
+}
+
+// selfBuffs are buffs a hero puts on itself, matched by modifier name prefix. Valve names modifiers
+// after their ability, but the exact suffix of a new hero's modifier is not known in advance.
+var selfBuffs = []struct{ prefix, hero, icon, kind string }{
+	{"modifier_bex_howling_mass", "npc_dota_hero_bex", "bex_howling_mass", BuffBarrier}, // all-damage barrier
+}
+
+// selfBuff matches mod against selfBuffs. It returns the prefix as the key, so that two modifiers of
+// one ability give one buff.
+func selfBuff(mod, attacker, target string) (struct{ icon, kind string }, string, bool) {
+	for _, b := range selfBuffs {
+		if strings.HasPrefix(mod, b.prefix) && attacker == b.hero && target == b.hero {
+			return struct{ icon, kind string }{b.icon, b.kind}, b.prefix, true
+		}
+	}
+	return struct{ icon, kind string }{}, mod, false
 }
 
 type buffKey struct {

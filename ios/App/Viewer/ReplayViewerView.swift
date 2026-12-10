@@ -54,6 +54,7 @@ struct ReplayViewerView: View {
     @EnvironmentObject var replays: ReplayStore
     @State private var scene: ReplayScene?
     @State private var showScoreboard = false
+    @StateObject private var clips = ClipRecorder()
     @AppStorage("replayHeroBarsHidden") private var heroBarsHidden = false
     @AppStorage("replayChatHidden") private var chatHidden = false
 
@@ -105,6 +106,16 @@ struct ReplayViewerView: View {
             LiveScoreboard(controller: controller)
                 .presentationDetents([.medium, .large])
         }
+        .sheet(item: $clips.clip) { clip in
+            ClipSheet(clip: clip)
+                .onDisappear { clips.clipClosed(clip) }
+        }
+        .alert("Clip", isPresented: Binding(get: { clips.error != nil }, set: { if !$0 { clips.error = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(clips.error ?? "")
+        }
+        .onDisappear { clips.cancel() }
         .statusBarHidden()
     }
 
@@ -136,6 +147,7 @@ struct ReplayViewerView: View {
             .padding(.vertical, 6)
             .background(.ultraThinMaterial, in: Capsule())
             Spacer()
+            ClipButton(recorder: clips) { clips.start(fileName: clipFileName) }
             Menu {
                 Toggle("Creeps & neutrals", isOn: $controller.showCreeps)
                 Toggle("Wards", isOn: $controller.showWards)
@@ -149,6 +161,12 @@ struct ReplayViewerView: View {
             .background(.ultraThinMaterial, in: Circle())
         }
         .foregroundStyle(.white)
+    }
+
+    /// e.g. "Ancient 7891234567 at 23m05s".
+    private var clipFileName: String {
+        let t = max(0, Int(controller.clock))
+        return String(format: "Ancient %lld at %dm%02ds", controller.timeline.matchId, t / 60, t % 60)
     }
 
     /// Shows or hides the chat panel. A dot means new chat in the last 10 game seconds while it is hidden.

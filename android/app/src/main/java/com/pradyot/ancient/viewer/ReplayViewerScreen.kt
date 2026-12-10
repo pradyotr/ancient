@@ -156,6 +156,8 @@ fun ReplayViewerScreen(matchID: Long, close: () -> Unit) {
 @Composable
 private fun ReplayViewer(controller: ReplayController, close: () -> Unit, reload: () -> Unit) {
     var showScoreboard by remember { mutableStateOf(false) }
+    val clips = remember { ClipRecorder() }
+    DisposableEffect(clips) { onDispose { clips.cancel() } }
     LaunchedEffect(Unit) { GameData.loadAbilityNames() }
     Box(Modifier.fillMaxSize()) {
         MapCanvas(controller, Modifier.fillMaxSize())
@@ -164,7 +166,7 @@ private fun ReplayViewer(controller: ReplayController, close: () -> Unit, reload
             Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            TopBar(controller, close) { showScoreboard = true }
+            TopBar(controller, clips, close) { showScoreboard = true }
             if (controller.timeline.version < ReplayTimeline.CURRENT_VERSION) {
                 UpdateBanner(controller, reload, Modifier.align(Alignment.CenterHorizontally))
             }
@@ -186,6 +188,14 @@ private fun ReplayViewer(controller: ReplayController, close: () -> Unit, reload
     if (showScoreboard) {
         ModalBottomSheet(onDismissRequest = { showScoreboard = false }) { LiveScoreboard(controller) }
     }
+    clips.clip?.let { file -> ClipDialog(file) { clips.clipClosed() } }
+    clips.error?.let { msg -> ClipErrorDialog(msg) { clips.error = null } }
+}
+
+/** e.g. "Ancient 7891234567 at 23m05s". */
+private fun clipFileName(controller: ReplayController): String {
+    val t = controller.clock.toInt().coerceAtLeast(0)
+    return "Ancient %d at %dm%02ds".format(controller.timeline.matchId, t / 60, t % 60)
 }
 
 @Composable
@@ -197,7 +207,7 @@ private fun RoundButton(onClick: () -> Unit, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun TopBar(controller: ReplayController, close: () -> Unit, scoreboard: () -> Unit) {
+private fun TopBar(controller: ReplayController, clips: ClipRecorder, close: () -> Unit, scoreboard: () -> Unit) {
     val t = controller.clock
     val r = controller.playback.totals(2, t)
     val d = controller.playback.totals(3, t)
@@ -223,6 +233,8 @@ private fun TopBar(controller: ReplayController, close: () -> Unit, scoreboard: 
             Text("${d.kills}", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Palette.dire)
         }
         Spacer(Modifier.weight(1f))
+        ClipButton(clips) { clipFileName(controller) }
+        Spacer(Modifier.width(8.dp))
         ChatToggle(controller)
         Spacer(Modifier.width(8.dp))
         Box {

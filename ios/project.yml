@@ -34,6 +34,7 @@ targets:
         CFBundleDisplayName: Ancient
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
+        NSPhotoLibraryAddUsageDescription: Ancient saves replay clips to your photo library.
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

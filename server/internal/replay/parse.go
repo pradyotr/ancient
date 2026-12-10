@@ -201,6 +201,8 @@ func (x *extractor) onEntity(e *manta.Entity, op manta.EntityOp) error {
 				x.addBuilding(e, t)
 			} else if k, ok := unitKind(cls); ok {
 				x.units[idx] = k
+			} else if x.isHeroSummon(e, cls) {
+				x.units[idx] = KindSummon
 			}
 		}
 	}
@@ -278,6 +280,24 @@ func unitKind(cls string) (int, bool) {
 		return KindSummon, true
 	}
 	return 0, false
+}
+
+// isHeroSummon catches summons whose class is not listed in unitKind, such as the units of a hero
+// newer than this code (Bex & Bogg's Cosmic Horrors and Tendril). A unit counts when a hero owns it
+// and it has health. The bare CDOTA_BaseNPC class is left out: spell thinkers use it.
+func (x *extractor) isHeroSummon(e *manta.Entity, cls string) bool {
+	if !strings.HasPrefix(cls, "CDOTA_BaseNPC_") && !strings.HasPrefix(cls, "CDOTA_Unit_") {
+		return false
+	}
+	if num(e, "m_iMaxHealth") <= 0 {
+		return false
+	}
+	h := u64(e, "m_hOwnerEntity")
+	if h == 0 || h == nullHandle {
+		return false
+	}
+	o := x.p.FindEntityByHandle(h)
+	return o != nil && strings.HasPrefix(o.GetClassName(), "CDOTA_Unit_Hero_")
 }
 
 func (x *extractor) addBuilding(e *manta.Entity, typ string) {
