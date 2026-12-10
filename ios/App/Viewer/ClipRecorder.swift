@@ -3,6 +3,7 @@ import AVKit
 import Photos
 import ReplayKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Records the replay viewer to a video clip with ReplayKit. ReplayKit records only this app's screen,
 /// so the clip shows exactly what the user does: pans, zooms, selections and panels. The microphone is off.
@@ -117,41 +118,50 @@ final class ClipRecorder: ObservableObject {
     }
 }
 
-/// The record button in the viewer's top bar. While recording it shows the elapsed time and ends the clip.
+/// The clip button in the viewer's top bar. It keeps its size and shape in every state, so the top bar
+/// doesn't move: a clapper to start, a red circle with a stop square while recording.
 struct ClipButton: View {
     @ObservedObject var recorder: ClipRecorder
     var start: () -> Void
 
     var body: some View {
-        switch recorder.state {
-        case .idle:
-            Button(action: start) {
-                Image(systemName: "record.circle").font(.headline).frame(width: 34, height: 34)
+        Button {
+            switch recorder.state {
+            case .idle: start()
+            case .recording: recorder.stop()
+            case .starting, .finishing: break
             }
-            .background(.ultraThinMaterial, in: Circle())
-            .accessibilityLabel("Clip")
-        case .starting, .finishing:
-            ProgressView()
-                .tint(.white)
-                .frame(width: 34, height: 34)
-                .background(.ultraThinMaterial, in: Circle())
-        case .recording(let since):
-            Button { recorder.stop() } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "stop.fill").font(.caption)
-                    TimelineView(.periodic(from: since, by: 1)) { ctx in
-                        Text(Format.clock(ctx.date.timeIntervalSince(since)))
-                            .font(.callout.bold())
-                            .monospacedDigit()
-                    }
-                    Text("End clip").font(.caption.bold())
+        } label: {
+            ZStack {
+                switch recorder.state {
+                case .idle:
+                    Image(systemName: "movieclapper").font(.headline)
+                case .recording:
+                    Image(systemName: "stop.fill").font(.subheadline)
+                case .starting, .finishing:
+                    ProgressView().tint(.white)
                 }
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(Color.red.opacity(0.85), in: Capsule())
             }
-            .accessibilityLabel("End clip")
+            .frame(width: 34, height: 34)
+            .background {
+                if recorder.isRecording {
+                    Circle().fill(Color.red)
+                } else {
+                    Circle().fill(.ultraThinMaterial)
+                }
+            }
         }
+        .disabled(recorder.state == .starting || recorder.state == .finishing)
+        .accessibilityLabel(recorder.isRecording ? "End clip" : "Record clip")
+    }
+}
+
+/// A clip shared as a video (so Messages, WhatsApp and others send it as a video, not a file).
+struct ClipVideo: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(exportedContentType: .mpeg4Movie) { SentTransferredFile($0.url) }
     }
 }
 
@@ -195,7 +205,7 @@ struct ClipSheet: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(saving || saved)
 
-                    ShareLink(item: clip.url, preview: SharePreview("Replay clip")) {
+                    ShareLink(item: ClipVideo(url: clip.url), preview: SharePreview("Replay clip")) {
                         Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)

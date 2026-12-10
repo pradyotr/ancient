@@ -16,7 +16,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
@@ -28,9 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,51 +45,41 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.pradyot.ancient.core.Format
 import com.pradyot.ancient.ui.Palette
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
-/** The record button in the viewer's top bar. While recording it shows the elapsed time and ends the clip. */
+/**
+ * The clip button in the viewer's top bar. It keeps its size and shape in every state, so the top bar
+ * doesn't move: a clapper to start, a red circle with a stop square while recording.
+ */
 @Composable
 fun ClipButton(recorder: ClipRecorder, fileName: () -> String) {
     val view = LocalView.current
     val context = LocalContext.current
-    when (recorder.state) {
-        ClipRecorder.State.IDLE -> Box(
-            Modifier.size(38.dp).clip(CircleShape).background(Color(0xB81C1C22)).clickable {
-                val window = (view.context as? Activity)?.window ?: return@clickable
-                recorder.start(window, ClipRecorder.clipsDir(context), fileName())
-            },
-            contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.FiberManualRecord, "Clip", tint = Color(0xFFFF5252)) }
-
-        ClipRecorder.State.FINISHING -> Box(
-            Modifier.size(38.dp).clip(CircleShape).background(Color(0xB81C1C22)),
-            contentAlignment = Alignment.Center,
-        ) { CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp) }
-
-        ClipRecorder.State.RECORDING -> {
-            var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-            LaunchedEffect(recorder.startedAt) {
-                while (true) {
-                    now = android.os.SystemClock.elapsedRealtime()
-                    delay(500)
+    val recording = recorder.state == ClipRecorder.State.RECORDING
+    Box(
+        Modifier.size(38.dp).clip(CircleShape)
+            .background(if (recording) Color(0xFFE53935) else Color(0xB81C1C22))
+            .clickable {
+                when (recorder.state) {
+                    ClipRecorder.State.IDLE -> {
+                        val window = (view.context as? Activity)?.window ?: return@clickable
+                        recorder.start(window, ClipRecorder.clipsDir(context), fileName())
+                    }
+                    ClipRecorder.State.RECORDING -> recorder.stop()
+                    ClipRecorder.State.FINISHING -> Unit
                 }
-            }
-            Row(
-                Modifier.height(38.dp).clip(RoundedCornerShape(50)).background(Color(0xD9E53935))
-                    .clickable { recorder.stop() }.padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(Icons.Filled.Stop, null, Modifier.size(16.dp), tint = Color.White)
-                Text(Format.clock((now - recorder.startedAt) / 1000.0), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text("End clip", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        when (recorder.state) {
+            ClipRecorder.State.IDLE -> Icon(Icons.Filled.MovieCreation, "Record clip", tint = Color.White)
+            ClipRecorder.State.RECORDING -> Icon(Icons.Filled.Stop, "End clip", tint = Color.White)
+            ClipRecorder.State.FINISHING ->
+                CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
         }
     }
 }
