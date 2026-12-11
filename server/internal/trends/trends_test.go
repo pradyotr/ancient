@@ -23,8 +23,8 @@ func TestBuildHeroTrends(t *testing.T) {
 	day0 := int64(w0 / 86400)
 	bans := []banRow{
 		{Day: day0, HeroID: 1, MatchCount: 3},
-		{Day: day0 + 6, HeroID: 2, MatchCount: 2}, // still week 0
-		{Day: day0 + 7, HeroID: 1, MatchCount: 5}, // week 1
+		{Day: day0 + 6, HeroID: 2, MatchCount: 2},  // still week 0
+		{Day: day0 + 7, HeroID: 1, MatchCount: 5},  // week 1
 		{Day: day0 + 14, HeroID: 1, MatchCount: 9}, // after the last week: dropped
 	}
 	tr := buildHeroTrends("ALL", wins, bans)
