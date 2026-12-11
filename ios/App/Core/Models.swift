@@ -240,6 +240,8 @@ struct ReplayStatus: Decodable {
     var progress: Double
     var message: String?
     var size: Int?
+    /// True when the server has the analysis facts for this match.
+    var facts: Bool?
 }
 
 // MARK: Names

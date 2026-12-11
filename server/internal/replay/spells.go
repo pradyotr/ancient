@@ -198,7 +198,11 @@ type vectorPoint struct {
 const orderMaxAge = 20.0 // seconds between an order and its cast
 
 func (x *extractor) onOrder(m *dota.CDOTAUserMsg_SpectatorPlayerUnitOrders) error {
-	if !x.started || len(m.GetUnits()) == 0 {
+	if !x.started {
+		return nil
+	}
+	x.factsOrder(m)
+	if len(m.GetUnits()) == 0 {
 		return nil
 	}
 	ot := dota.DotaunitorderT(m.GetOrderType())

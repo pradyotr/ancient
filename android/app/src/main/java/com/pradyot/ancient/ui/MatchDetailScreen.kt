@@ -138,11 +138,12 @@ fun MatchDetailScreen(nav: NavController, matchID: Long) {
                 if (m != null) {
                     MatchHeader(m)
                     ReplayPanel(m) { nav.navigate(Routes.viewer(m.matchId)) }
-                    Segmented(listOf("Scoreboard", "Graphs", "Builds"), tab) { tab = it }
+                    Segmented(listOf("Scoreboard", "Graphs", "Builds", "Analysis"), tab) { tab = it }
                     when (tab) {
                         0 -> Scoreboard(m, AppSettings.accountID)
                         1 -> if (m.isParsed) MatchGraphs(m) else NotParsed(parseRequested) { requestParse() }
-                        else -> Builds(m)
+                        2 -> Builds(m)
+                        else -> MatchAnalysis(nav, m, AppSettings.accountID)
                     }
                 } else if (error != null) {
                     ErrorBanner(error!!) { scope.launch { load() } }

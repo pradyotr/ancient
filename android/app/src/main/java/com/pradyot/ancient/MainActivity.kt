@@ -43,6 +43,7 @@ import com.pradyot.ancient.data.DiskCache
 import com.pradyot.ancient.data.GameData
 import com.pradyot.ancient.data.ReplayStore
 import com.pradyot.ancient.data.VoicePlayer
+import com.pradyot.ancient.ui.AdvancedStatsScreen
 import com.pradyot.ancient.ui.AncientTheme
 import com.pradyot.ancient.ui.HeroDetailScreen
 import com.pradyot.ancient.ui.HeroesScreen
@@ -104,7 +105,9 @@ object Routes {
     fun hero(id: Int) = "hero/$id"
     fun heroMatches(id: Int) = "heromatches/$id"
     fun voicelines(name: String) = "voicelines/${android.net.Uri.encode(name)}"
-    fun viewer(id: Long) = "viewer/$id"
+    /** The replay viewer, opened a few seconds before game clock [t] if given. */
+    fun viewer(id: Long, t: Double? = null) = if (t == null) "viewer/$id" else "viewer/$id?t=$t"
+    fun advancedStats(account: Long) = "advstats/$account"
 }
 
 @Composable
@@ -153,8 +156,18 @@ private fun MainNav() {
                 composable("voicelines/{name}") {
                     VoicelinesScreen(nav, it.arguments?.getString("name").orEmpty())
                 }
-                composable("viewer/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
-                    ReplayViewerScreen(it.arguments!!.getLong("id")) { nav.popBackStack() }
+                composable(
+                    "viewer/{id}?t={t}",
+                    listOf(
+                        navArgument("id") { type = NavType.LongType },
+                        navArgument("t") { type = NavType.StringType; nullable = true; defaultValue = null },
+                    ),
+                ) {
+                    val startAt = it.arguments?.getString("t")?.toDoubleOrNull()
+                    ReplayViewerScreen(it.arguments!!.getLong("id"), startAt) { nav.popBackStack() }
+                }
+                composable("advstats/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
+                    AdvancedStatsScreen(nav, it.arguments!!.getLong("id"))
                 }
             }
         }

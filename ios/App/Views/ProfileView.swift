@@ -17,6 +17,7 @@ struct ProfileView: View {
                 if let player {
                     header(player)
                     stats(player)
+                    advancedStatsLink
                 } else if loading {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
                 }
@@ -58,6 +59,27 @@ struct ProfileView: View {
         .navigationDestination(for: HeroRoute.self) { r in HeroDetailView(heroID: r.heroID, accountID: accountID) }
         .refreshable { await load() }
         .task { if player == nil { await load() } }
+    }
+
+    private var advancedStatsLink: some View {
+        NavigationLink {
+            AdvancedStatsView(accountID: accountID)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "chart.line.uptrend.xyaxis").font(.title2).foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Advanced stats").font(.subheadline.bold())
+                    Text("Progress and recurring mistakes from analysed matches")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }
+            .padding()
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(.plain)
     }
 
     private func sectionTitle(_ s: String) -> some View {

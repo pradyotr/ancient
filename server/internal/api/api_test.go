@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/pradyotr/ancient/server/internal/analysis"
 	"github.com/pradyotr/ancient/server/internal/cache"
 	"github.com/pradyotr/ancient/server/internal/opendota"
 	"github.com/pradyotr/ancient/server/internal/replay"
@@ -21,7 +22,11 @@ func testServer(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return (&Server{Token: "secret-token-123456", OpenDota: od, Replays: rs}).Handler()
+	as, err := analysis.NewStore(dir, rs, od)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return (&Server{Token: "secret-token-123456", OpenDota: od, Replays: rs, Analysis: as}).Handler()
 }
 
 func TestAuth(t *testing.T) {
@@ -37,6 +42,9 @@ func TestAuth(t *testing.T) {
 		{"/api/replays/abc", "Bearer secret-token-123456", 400},
 		{"/api/constants/secrets", "Bearer secret-token-123456", 404},
 		{"/api/replays/123/timeline", "Bearer secret-token-123456", 404},
+		{"/api/analysis/123", "", 401},
+		{"/api/analysis/123", "Bearer secret-token-123456", 404},
+		{"/api/players/123/progress", "Bearer secret-token-123456", 200},
 	}
 	for _, c := range cases {
 		req := httptest.NewRequest("GET", c.path, nil)

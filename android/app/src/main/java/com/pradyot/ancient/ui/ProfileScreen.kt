@@ -119,6 +119,7 @@ fun ProfileScreen(nav: NavController, accountID: Long) {
                             Triple("Win rate", Format.percent(wl.win, wl.total), Color.Unspecified),
                         ))
                     }
+                    item { AdvancedStatsLink { nav.navigate(Routes.advancedStats(accountID)) } }
                 } else if (loading) {
                     item { Box(Modifier.fillMaxWidth().padding(top = 60.dp), Alignment.Center) { CircularProgressIndicator() } }
                 }

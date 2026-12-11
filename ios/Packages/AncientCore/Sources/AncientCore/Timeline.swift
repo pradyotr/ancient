@@ -25,8 +25,8 @@ public struct ReplayTimeline: Codable, Sendable {
     public var chat: [ChatLine]
 
     /// The format the backend writes now. Older timelines lack spells (v1) or abilities, chat and
-    /// streaks (v2); download them again to get them.
-    public static let currentVersion = 3
+    /// streaks (v2), or have event times shifted by pauses (v3); download them again to fix them.
+    public static let currentVersion = 4
 
     enum CodingKeys: String, CodingKey {
         case version, matchId, gameBuild, start, interval, frames, end, players

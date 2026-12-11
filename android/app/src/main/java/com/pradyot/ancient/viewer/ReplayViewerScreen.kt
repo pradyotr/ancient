@@ -111,7 +111,7 @@ private val glass = Color(0xB81C1C22)
 
 /** Loads a saved timeline and shows the viewer. */
 @Composable
-fun ReplayViewerScreen(matchID: Long, close: () -> Unit) {
+fun ReplayViewerScreen(matchID: Long, startAt: Double? = null, close: () -> Unit) {
     var controller by remember { mutableStateOf<ReplayController?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloads by remember { mutableIntStateOf(0) }
@@ -128,7 +128,10 @@ fun ReplayViewerScreen(matchID: Long, close: () -> Unit) {
 
     LaunchedEffect(matchID, reloads) {
         try {
-            controller = ReplayController(ReplayStore.load(matchID))
+            val c = ReplayController(ReplayStore.load(matchID))
+            // Open a few seconds before a moment picked in the analysis.
+            if (startAt != null && reloads == 0) c.seek(startAt - 5)
+            controller = c
         } catch (e: Throwable) {
             error = "Couldn't open this replay: ${e.message ?: e.javaClass.simpleName}"
         }

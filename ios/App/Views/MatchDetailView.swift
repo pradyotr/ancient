@@ -22,12 +22,14 @@ struct MatchDetailView: View {
                         Text("Scoreboard").tag(0)
                         Text("Graphs").tag(1)
                         Text("Builds").tag(2)
+                        Text("Analysis").tag(3)
                     }
                     .pickerStyle(.segmented)
                     switch tab {
                     case 0: ScoreboardView(match: match, highlight: settings.accountID)
                     case 1: graphs(match)
-                    default: BuildsView(match: match)
+                    case 2: BuildsView(match: match)
+                    default: MatchAnalysisView(match: match, accountID: settings.accountID)
                     }
                 } else if let error {
                     ErrorBanner(message: error) { Task { await load() } }

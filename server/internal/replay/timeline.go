@@ -41,7 +41,9 @@ type Timeline struct {
 
 // TimelineVersion is the current format. Bump it when the format changes; timelines saved with an
 // older version are parsed again when the app asks for them.
-const TimelineVersion = 3
+// Version 4 has the same fields as 3 but fixes combat log times (kills, casts, buffs) in games with
+// pauses, and ends wards when they die instead of when their entity is removed.
+const TimelineVersion = 4
 
 // Unit kinds used in UnitFrames.
 const (

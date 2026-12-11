@@ -238,6 +238,8 @@ class ReplayStatus(
     val progress: Double = 0.0,
     val message: String? = null,
     val size: Long? = null,
+    /** True when the server has the analysis facts for this match. */
+    val facts: Boolean? = null,
 )
 
 object GameNames {

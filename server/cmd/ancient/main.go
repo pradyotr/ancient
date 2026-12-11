@@ -4,7 +4,7 @@
 //
 //	API_TOKEN         required; the app sends it as "Authorization: Bearer <token>"
 //	PORT              default 8080
-//	DATA_DIR          default ./data (cache and replay timelines)
+//	DATA_DIR          default ./data (cache, replay timelines, facts and analysis reports)
 //	OPENDOTA_API_KEY  optional; raises OpenDota rate limits
 //	REPLAY_WORKERS    default 2; replays parsed at the same time
 package main
@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pradyotr/ancient/server/internal/analysis"
 	"github.com/pradyotr/ancient/server/internal/api"
 	"github.com/pradyotr/ancient/server/internal/cache"
 	"github.com/pradyotr/ancient/server/internal/opendota"
@@ -52,6 +53,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	reports, err := analysis.NewStore(dataDir, replays, od)
+	if err != nil {
+		log.Fatal(err)
+	}
 
 	srv := &http.Server{
 		Addr: ":" + port,
@@ -59,6 +64,7 @@ func main() {
 			Token:      token,
 			OpenDota:   od,
 			Replays:    replays,
+			Analysis:   reports,
 			Voicelines: voicelines.New(wikiCache),
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,

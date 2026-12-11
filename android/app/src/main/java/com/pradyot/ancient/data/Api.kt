@@ -16,7 +16,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
-class ApiException(message: String) : Exception(message)
+class ApiException(message: String, val code: Int = 0) : Exception(message)
 
 /** Talks to the Ancient backend. All OpenDota data goes through it. */
 object Api {
@@ -32,6 +32,13 @@ object Api {
         explicitNulls = false
         isLenient = true
         namingStrategy = JsonNamingStrategy.SnakeCase
+    }
+
+    /** For analysis endpoints, whose keys are camelCase and whose metric keys must stay snake_case. */
+    val plainJson = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+        isLenient = true
     }
 
     private fun url(path: String, query: Map<String, String> = emptyMap()): HttpUrl {
@@ -61,7 +68,8 @@ object Api {
                             401 -> "The server rejected the token. Check it in Settings."
                             429 -> "OpenDota rate limit reached. Try again in a minute."
                             else -> msg.ifEmpty { "Server error ${resp.code}" }
-                        }
+                        },
+                        resp.code,
                     )
                 }
                 body
@@ -111,6 +119,31 @@ object Api {
     }
 
     suspend fun replayTimeline(id: Long) = bytes("api/replays/$id/timeline")
+
+    /** The match analysis. Throws ApiException with code 404 when the replay isn't on the server yet. */
+    suspend fun analysis(id: Long): AnalysisReport {
+        val d = bytes("api/analysis/$id")
+        return try {
+            plainJson.decodeFromString(AnalysisReport.serializer(), d.decodeToString())
+        } catch (e: Exception) {
+            throw ApiException("Unexpected data from the server: ${e.message}")
+        }
+    }
+
+    /** Prepares a match for analysis (downloads the replay if needed). Poll replayStatus until done. */
+    suspend fun startAnalysis(id: Long): ReplayStatus {
+        val d = bytes("api/analysis/$id", method = "POST")
+        return json.decodeFromString(ReplayStatus.serializer(), d.decodeToString())
+    }
+
+    suspend fun progress(accountID: Long): StatsProgress {
+        val d = bytes("api/players/$accountID/progress")
+        return try {
+            plainJson.decodeFromString(StatsProgress.serializer(), d.decodeToString())
+        } catch (e: Exception) {
+            throw ApiException("Unexpected data from the server: ${e.message}")
+        }
+    }
 
     suspend fun health() = withContext(Dispatchers.IO) {
         val base = AppSettings.baseURL ?: throw ApiException("Set the server address and token in Settings.")

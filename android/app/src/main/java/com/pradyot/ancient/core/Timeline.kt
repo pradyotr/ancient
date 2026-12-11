@@ -33,8 +33,11 @@ class ReplayTimeline(
     val chat: List<ChatLine> = emptyList(),
 ) {
     companion object {
-        /** The format the backend writes now. Older timelines lack spells (v1) or abilities, chat and streaks (v2). */
-        const val CURRENT_VERSION = 3
+        /**
+         * The format the backend writes now. Older timelines lack spells (v1) or abilities, chat and streaks (v2),
+         * or have event times shifted by pauses (v3).
+         */
+        const val CURRENT_VERSION = 4
 
         private val json = Json {
             ignoreUnknownKeys = true

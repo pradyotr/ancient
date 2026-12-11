@@ -116,6 +116,33 @@ struct APIClient {
         try await data("api/replays/\(id)/timeline")
     }
 
+    /// For analysis endpoints: their keys are camelCase already and metric keys must stay snake_case.
+    static let plainDecoder = JSONDecoder()
+
+    private func getPlain<T: Decodable>(_ type: T.Type, _ path: String) async throws -> T {
+        let d = try await data(path)
+        do {
+            return try Self.plainDecoder.decode(T.self, from: d)
+        } catch {
+            throw APIError.decoding(String(describing: error))
+        }
+    }
+
+    /// The match analysis. Fails with HTTP 404 when the replay hasn't been downloaded to the server.
+    func analysis(_ id: Int64) async throws -> AnalysisReport {
+        try await getPlain(AnalysisReport.self, "api/analysis/\(id)")
+    }
+
+    /// Prepares a match for analysis (downloads the replay if needed). Poll replayStatus until done.
+    func startAnalysis(_ id: Int64) async throws -> ReplayStatus {
+        let d = try await data("api/analysis/\(id)", method: "POST")
+        return try Self.decoder.decode(ReplayStatus.self, from: d)
+    }
+
+    func progress(_ accountID: Int64) async throws -> StatsProgress {
+        try await getPlain(StatsProgress.self, "api/players/\(accountID)/progress")
+    }
+
     func health() async throws {
         guard let base = settings.baseURL else { throw APIError.notConfigured }
         let (_, resp) = try await Self.session.data(from: base.appendingPathComponent("healthz"))

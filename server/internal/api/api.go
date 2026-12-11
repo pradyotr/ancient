@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pradyotr/ancient/server/internal/analysis"
 	"github.com/pradyotr/ancient/server/internal/opendota"
 	"github.com/pradyotr/ancient/server/internal/replay"
 	"github.com/pradyotr/ancient/server/internal/voicelines"
@@ -24,6 +25,7 @@ type Server struct {
 	Token      string
 	OpenDota   *opendota.Client
 	Replays    *replay.Service
+	Analysis   *analysis.Store
 	Voicelines *voicelines.Client
 }
 
@@ -64,6 +66,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/replays/{id}", s.replayStatus)
 	api.HandleFunc("POST /api/replays/{id}", s.replayStart)
 	api.HandleFunc("GET /api/replays/{id}/timeline", s.replayTimeline)
+	api.HandleFunc("POST /api/analysis/{id}", s.analysisStart)
+	api.HandleFunc("GET /api/analysis/{id}", s.analysisGet)
+	api.HandleFunc("GET /api/players/{id}/progress", s.progress)
 	mux.Handle("/api/", s.auth(api))
 
 	return logRequests(mux)
@@ -319,7 +324,7 @@ func (s *Server) replayStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad id")
 		return
 	}
-	writeJSON(w, http.StatusAccepted, s.Replays.Start(id))
+	writeJSON(w, http.StatusAccepted, s.Replays.Start(id, false))
 }
 
 // replayTimeline serves the gzipped timeline as-is (application/gzip). The app keeps it gzipped on disk.
@@ -338,4 +343,52 @@ func (s *Server) replayTimeline(w http.ResponseWriter, r *http.Request) {
 	st, _ := f.Stat()
 	w.Header().Set("Content-Type", "application/gzip")
 	http.ServeContent(w, r, "timeline.json.gz", st.ModTime(), f)
+}
+
+// analysisStart makes sure a match can be analysed: it downloads the replay, or downloads it again
+// when the saved timeline has no analysis facts. It returns the replay status; once that is ready
+// (or failed with an older timeline still saved), the app gets GET /api/analysis/{id}.
+func (s *Server) analysisStart(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	st := s.Replays.Start(id, true)
+	if st.State == replay.StateReady {
+		if _, err := s.Analysis.Get(r.Context(), id); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	writeJSON(w, http.StatusAccepted, st)
+}
+
+func (s *Server) analysisGet(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	rep, err := s.Analysis.Get(r.Context(), id)
+	if errors.Is(err, analysis.ErrNoReplay) {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := *rep // the stored report is shared; don't modify it
+	out.Defs = analysis.Defs
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "bad id")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Analysis.Progress(id))
 }

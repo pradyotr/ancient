@@ -26,9 +26,15 @@ var itemSlots = []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 17}
 
 // Parse reads a decompressed .dem and builds the viewer timeline. radii gives spell areas and may be nil.
 func Parse(r io.Reader, matchID int64, radii SpellRadii) (*Timeline, error) {
+	tl, _, err := ParseWithFacts(r, matchID, radii)
+	return tl, err
+}
+
+// ParseWithFacts builds the viewer timeline and the facts used by match analysis in one pass.
+func ParseWithFacts(r io.Reader, matchID int64, radii SpellRadii) (*Timeline, *Facts, error) {
 	p, err := manta.NewStreamParser(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	x := &extractor{
 		p:          p,
@@ -40,6 +46,8 @@ func Parse(r io.Reader, matchID int64, radii SpellRadii) (*Timeline, error) {
 		units:      map[int32]int{},
 		slotByHero: map[string]int{},
 		slotByPID:  map[int]int{},
+		facts:      &Facts{Version: FactsVersion, MatchID: matchID},
+		f2:         newFacts2(),
 	}
 	x.tl.UnitFields = []string{"x/8", "y/8", "team", "kind", "hpPct|runeType"}
 	x.tl.UnitStride = len(x.tl.UnitFields)
@@ -49,15 +57,19 @@ func Parse(r io.Reader, matchID int64, radii SpellRadii) (*Timeline, error) {
 	p.Callbacks.OnCDOTAUserMsg_SpectatorPlayerUnitOrders(x.onOrder)
 	p.Callbacks.OnCDOTAUserMsg_ChatMessage(x.onChatMessage)
 	p.Callbacks.OnCUserMessageSayText2(x.onSayText2)
+	p.Callbacks.OnCDOTAUserMsg_CreateLinearProjectile(x.onLinearProjectile)
+	p.Callbacks.OnCDOTAUserMsg_DestroyLinearProjectile(x.onDestroyLinearProjectile)
+	p.Callbacks.OnCDOTAUserMsg_DodgeTrackingProjectiles(x.onDodgeProjectiles)
 
 	if err := p.Start(); err != nil {
-		return nil, fmt.Errorf("parse replay: %w", err)
+		return nil, nil, fmt.Errorf("parse replay: %w", err)
 	}
 	if x.tl.Frames == 0 {
-		return nil, fmt.Errorf("parse replay: no game frames found")
+		return nil, nil, fmt.Errorf("parse replay: no game frames found")
 	}
 	x.finish()
-	return x.tl, nil
+	x.finishFacts()
+	return x.tl, x.facts, nil
 }
 
 type extractor struct {
@@ -90,6 +102,9 @@ type extractor struct {
 	orders       []map[string]pendingOrder // per slot, by ability name
 	vectors      []map[string]vectorPoint
 	openBuffs    map[buffKey]int // -> index in tl.Buffs
+
+	facts *Facts
+	f2    *facts2
 }
 
 // ---------- value helpers ----------
@@ -183,6 +198,7 @@ func r1(v float64) float64 { return math.Round(v*10) / 10 }
 func (x *extractor) onEntity(e *manta.Entity, op manta.EntityOp) error {
 	cls := e.GetClassName()
 	idx := e.GetIndex()
+	x.factsEntity(e, op, cls)
 
 	if op.Flag(manta.EntityOpCreated) {
 		switch {
@@ -205,6 +221,11 @@ func (x *extractor) onEntity(e *manta.Entity, op manta.EntityOp) error {
 				x.units[idx] = KindSummon
 			}
 		}
+	}
+	// A killed ward's entity stays for a few seconds; it ends when it dies.
+	if i, ok := x.wards[idx]; ok && x.tl.Wards[i].End == 0 && !op.Flag(manta.EntityOpCreated) &&
+		num(e, "m_lifeState") != 0 {
+		x.tl.Wards[i].End = r1(x.clock)
 	}
 	if op.Flag(manta.EntityOpDeleted) {
 		if i, ok := x.wards[idx]; ok {
@@ -319,19 +340,41 @@ func (x *extractor) addWard(e *manta.Entity, cls string) {
 	if cls == "CDOTA_NPC_Observer_Ward_TrueSight" {
 		typ = "sentry"
 	}
-	owner := -1
-	if h := u64(e, "m_hOwnerEntity"); h != 0 && h != nullHandle {
-		if o := x.p.FindEntityByHandle(h); o != nil {
-			if s, ok := x.slotByHero[x.entityName(o)]; ok {
-				owner = s
-			}
-		}
-	}
+	owner := x.wardOwner(e)
 	x.wards[e.GetIndex()] = len(x.tl.Wards)
 	x.tl.Wards = append(x.tl.Wards, Ward{
 		Type: typ, Team: int(num(e, "m_iTeamNum")), Owner: owner,
 		X: int32(px), Y: int32(py), Start: r1(x.clock),
 	})
+}
+
+// wardOwner finds the slot of the player who placed a ward, or -1. Sentries are owned by the hero;
+// observers by the player controller.
+func (x *extractor) wardOwner(e *manta.Entity) int {
+	h := u64(e, "m_hOwnerEntity")
+	if h == 0 || h == nullHandle {
+		return -1
+	}
+	o := x.p.FindEntityByHandle(h)
+	if o == nil {
+		return -1
+	}
+	if s, ok := x.slotByHero[x.entityName(o)]; ok {
+		return s
+	}
+	if hh := u64(o, "m_hAssignedHero"); hh != 0 && hh != nullHandle {
+		if hero := x.p.FindEntityByHandle(hh); hero != nil {
+			if s, ok := x.slotByHero[x.entityName(hero)]; ok {
+				return s
+			}
+		}
+	}
+	if o.Exists("m_nPlayerID") {
+		if s, ok := x.slotByPID[int(num(o, "m_nPlayerID"))]; ok {
+			return s
+		}
+	}
+	return -1
 }
 
 // ---------- clock and sampling ----------
@@ -465,6 +508,7 @@ func (x *extractor) setupPlayers() bool {
 		x.vectors[i] = map[string]vectorPoint{}
 	}
 	x.slotByEntity = map[int32]int{}
+	x.facts.OrdersPerMinute = make([][]int, len(x.tl.Players))
 	x.playersReady = true
 	return true
 }
@@ -535,6 +579,9 @@ func (x *extractor) sampleHeroes() {
 			xp = num(e, pre+"m_iTotalEarnedXP")
 			lh = num(e, pre+"m_iLastHitCount")
 			dn = num(e, pre+"m_iDenyCount")
+			if t >= 0 {
+				x.sampleCounters(i, e, pre, t)
+			}
 		}
 		pl.NetWorth = append(pl.NetWorth, int32(nw))
 		pl.Gold = append(pl.Gold, int32(gold))
@@ -656,11 +703,19 @@ func (x *extractor) onCombatLog(m *dota.CMsgDOTACombatLogEntry) error {
 	start := num(x.rules, "m_pGameRules.m_flGameStartTime")
 	t := x.clock
 	if start > 0 {
-		// The timestamp is server time (NetTick / 30), which includes pauses; the clock does not.
+		// TimestampRaw is server time (NetTick / 30), which includes pauses; the clock does not.
+		// (Timestamp already leaves pauses out, but not as m_flGameStartTime counts them, so it is
+		// off by the pause length; don't use it.)
+		raw := float64(m.GetTimestampRaw())
+		if raw == 0 {
+			raw = float64(m.GetTimestamp())
+		}
 		paused := num(x.rules, "m_pGameRules.m_nTotalPausedTicks") / ticksPerSecond
-		t = float64(m.GetTimestamp()) - paused - start
+		t = raw - paused - start
 	}
 	t = r1(t)
+	x.factsCombatLog(m, t)
+	x.facts2CombatLog(m, t)
 
 	switch m.GetType() {
 	case dota.DOTA_COMBATLOG_TYPES_DOTA_COMBATLOG_DEATH:

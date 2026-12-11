@@ -5,6 +5,8 @@ import SwiftUI
 /// Loads a saved timeline and shows the viewer.
 struct ReplayViewerContainer: View {
     var matchID: Int64
+    /// Game clock to open at (a few seconds before it), e.g. from an analysis finding.
+    var startAt: Double? = nil
 
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var replays: ReplayStore
@@ -37,7 +39,11 @@ struct ReplayViewerContainer: View {
                 let gz = try Data(contentsOf: url)
                 return try ReplayTimeline.decode(try Gzip.decompress(gz))
             }.value
-            controller = ReplayController(timeline: timeline)
+            let c = ReplayController(timeline: timeline)
+            if let startAt {
+                c.seek(max(timeline.start, min(startAt - 5, timeline.end)))
+            }
+            controller = c
         } catch {
             self.error = "Couldn't open this replay: \(error.localizedDescription)"
         }
