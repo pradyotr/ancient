@@ -18,6 +18,7 @@ import (
 	"github.com/pradyotr/ancient/server/internal/analysis"
 	"github.com/pradyotr/ancient/server/internal/opendota"
 	"github.com/pradyotr/ancient/server/internal/replay"
+	"github.com/pradyotr/ancient/server/internal/trends"
 	"github.com/pradyotr/ancient/server/internal/voicelines"
 )
 
@@ -27,6 +28,7 @@ type Server struct {
 	Replays    *replay.Service
 	Analysis   *analysis.Store
 	Voicelines *voicelines.Client
+	Trends     *trends.Service // nil or disabled without a STRATZ token
 }
 
 // Constants the app may request (OpenDota /constants/{name}).
@@ -69,6 +71,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/analysis/{id}", s.analysisStart)
 	api.HandleFunc("GET /api/analysis/{id}", s.analysisGet)
 	api.HandleFunc("GET /api/players/{id}/progress", s.progress)
+	api.HandleFunc("GET /api/trends/heroes", s.trendsHeroes)
+	api.HandleFunc("GET /api/trends/heroes/{id}", s.trendsHero)
 	mux.Handle("/api/", s.auth(api))
 
 	return logRequests(mux)
@@ -391,4 +395,60 @@ func (s *Server) progress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s.Analysis.Progress(id))
+}
+
+// ---------- trends (STRATZ) ----------
+
+// trendsBracket reads ?bracket=, default LEGEND_ANCIENT. It writes the error itself.
+func (s *Server) trendsBracket(w http.ResponseWriter, r *http.Request) (string, bool) {
+	if !s.Trends.Enabled() {
+		writeError(w, http.StatusServiceUnavailable, "trends need a STRATZ_TOKEN on the server")
+		return "", false
+	}
+	b := r.URL.Query().Get("bracket")
+	if b == "" {
+		b = "LEGEND_ANCIENT"
+	}
+	if !trends.ValidBracket(b) {
+		writeError(w, http.StatusBadRequest, "unknown bracket")
+		return "", false
+	}
+	return b, true
+}
+
+func (s *Server) trendsHeroes(w http.ResponseWriter, r *http.Request) {
+	b, ok := s.trendsBracket(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	t, err := s.Trends.Heroes(ctx, b)
+	if err != nil {
+		log.Printf("trends heroes %s: %v", b, err)
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) trendsHero(w http.ResponseWriter, r *http.Request) {
+	id, ok := idParam(r)
+	if !ok || id > 1000 {
+		writeError(w, http.StatusBadRequest, "bad hero id")
+		return
+	}
+	b, ok := s.trendsBracket(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 120*time.Second)
+	defer cancel()
+	d, err := s.Trends.Hero(ctx, int(id), b)
+	if err != nil {
+		log.Printf("trends hero %d %s: %v", id, b, err)
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }

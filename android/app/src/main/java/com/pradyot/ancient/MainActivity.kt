@@ -47,6 +47,7 @@ import com.pradyot.ancient.ui.AdvancedStatsScreen
 import com.pradyot.ancient.ui.AncientTheme
 import com.pradyot.ancient.ui.HeroDetailScreen
 import com.pradyot.ancient.ui.HeroesScreen
+import com.pradyot.ancient.ui.TrendHeroScreen
 import com.pradyot.ancient.ui.MatchDetailScreen
 import com.pradyot.ancient.ui.MatchListScreen
 import com.pradyot.ancient.ui.ProfileScreen
@@ -165,6 +166,9 @@ private fun MainNav() {
                 ) {
                     val startAt = it.arguments?.getString("t")?.toDoubleOrNull()
                     ReplayViewerScreen(it.arguments!!.getLong("id"), startAt) { nav.popBackStack() }
+                }
+                composable("trendhero/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
+                    TrendHeroScreen(nav, it.arguments!!.getInt("id"))
                 }
                 composable("advstats/{id}", listOf(navArgument("id") { type = NavType.LongType })) {
                     AdvancedStatsScreen(nav, it.arguments!!.getLong("id"))

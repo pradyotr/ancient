@@ -136,6 +136,22 @@ object Api {
         return json.decodeFromString(ReplayStatus.serializer(), d.decodeToString())
     }
 
+    /** Every hero's weekly pick, win and ban numbers in a rank bracket (STRATZ, via the backend). */
+    suspend fun heroTrends(bracket: TrendBracket): HeroTrends = plain(HeroTrends.serializer(), "api/trends/heroes", bracket)
+
+    /** One hero's trends in every bracket, with item and talent trends for [bracket]. */
+    suspend fun heroTrend(heroID: Int, bracket: TrendBracket): HeroTrendDetail =
+        plain(HeroTrendDetail.serializer(), "api/trends/heroes/$heroID", bracket)
+
+    private suspend fun <T> plain(s: KSerializer<T>, path: String, bracket: TrendBracket): T {
+        val d = bytes(path, mapOf("bracket" to bracket.key))
+        return try {
+            plainJson.decodeFromString(s, d.decodeToString())
+        } catch (e: Exception) {
+            throw ApiException("Unexpected data from the server: ${e.message}")
+        }
+    }
+
     suspend fun progress(accountID: Long): StatsProgress {
         val d = bytes("api/players/$accountID/progress")
         return try {

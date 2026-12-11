@@ -37,7 +37,7 @@ struct RootView: View {
                         .tabItem { Label("Profile", systemImage: "person.crop.circle") }
                     NavigationStack { MatchListView(accountID: settings.accountID) }
                         .tabItem { Label("Matches", systemImage: "list.bullet.rectangle") }
-                    NavigationStack { HeroesView(accountID: settings.accountID) }
+                    NavigationStack { HeroesTab(accountID: settings.accountID) }
                         .tabItem { Label("Heroes", systemImage: "shield.lefthalf.filled") }
                     NavigationStack { ReplaysView() }
                         .tabItem { Label("Replays", systemImage: "play.rectangle") }

@@ -77,6 +77,8 @@ import java.util.Locale
 private object HeroStatsCache {
     var account = 0L
     var stats: List<PlayerHeroStat> = emptyList()
+    /** 0 = my heroes, 1 = rank trends. */
+    var mode = 0
 }
 
 /** Your stats on every hero you've played. */
@@ -116,8 +118,16 @@ fun HeroesScreen(nav: NavController, accountID: Long) {
         }
     }
 
+    var mode by remember { mutableStateOf(HeroStatsCache.mode) }
     Column(Modifier.fillMaxSize()) {
         ScreenTop("Heroes", null)
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Segmented(listOf("My heroes", "Trends"), mode) { mode = it; HeroStatsCache.mode = it }
+        }
+        if (mode == 1) {
+            TrendsList(nav, accountID)
+            return@Column
+        }
         LazyColumn(Modifier.fillMaxSize()) {
             item {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -143,6 +143,16 @@ struct APIClient {
         try await getPlain(StatsProgress.self, "api/players/\(accountID)/progress")
     }
 
+    /// Every hero's weekly pick, win and ban numbers in a rank bracket (STRATZ, via the backend).
+    func heroTrends(_ bracket: TrendBracket) async throws -> HeroTrends {
+        try await get(HeroTrends.self, "api/trends/heroes", query: [URLQueryItem(name: "bracket", value: bracket.rawValue)])
+    }
+
+    /// One hero's trends in every bracket, with item and talent trends for the given bracket.
+    func heroTrend(_ heroID: Int, bracket: TrendBracket) async throws -> HeroTrendDetail {
+        try await get(HeroTrendDetail.self, "api/trends/heroes/\(heroID)", query: [URLQueryItem(name: "bracket", value: bracket.rawValue)])
+    }
+
     func health() async throws {
         guard let base = settings.baseURL else { throw APIError.notConfigured }
         let (_, resp) = try await Self.session.data(from: base.appendingPathComponent("healthz"))

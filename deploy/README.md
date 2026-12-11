@@ -49,3 +49,16 @@ docker run -d --name ancient-dev -p 8080:8080 -e API_TOKEN=<at-least-16-chars> -
 ```
 
 The phone can't reach `localhost`. Use a temporary tunnel such as `cloudflared tunnel --url http://localhost:8080` and enter the URL it prints.
+
+## Rank trends (STRATZ)
+
+The Trends page in the Heroes tab uses the STRATZ API. Get a token at https://stratz.com/api
+(log in with Steam), then add it to `~/ancient/.env` on the VM and restart:
+
+```
+echo 'STRATZ_TOKEN=<token>' >> ~/ancient/.env
+cd ~/ancient && sudo docker compose up -d
+```
+
+Without the token the server runs normally and the Trends page shows an error. STRATZ answers
+are cached on disk for 6 hours (hero list) and 12 hours (one hero).

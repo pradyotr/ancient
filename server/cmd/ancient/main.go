@@ -7,6 +7,7 @@
 //	DATA_DIR          default ./data (cache, replay timelines, facts and analysis reports)
 //	OPENDOTA_API_KEY  optional; raises OpenDota rate limits
 //	REPLAY_WORKERS    default 2; replays parsed at the same time
+//	STRATZ_TOKEN      optional; STRATZ API token (stratz.com/api) for rank trends
 package main
 
 import (
@@ -25,6 +26,8 @@ import (
 	"github.com/pradyotr/ancient/server/internal/cache"
 	"github.com/pradyotr/ancient/server/internal/opendota"
 	"github.com/pradyotr/ancient/server/internal/replay"
+	"github.com/pradyotr/ancient/server/internal/stratz"
+	"github.com/pradyotr/ancient/server/internal/trends"
 	"github.com/pradyotr/ancient/server/internal/voicelines"
 )
 
@@ -49,6 +52,14 @@ func main() {
 		log.Fatal(err)
 	}
 	od := opendota.New(odCache, os.Getenv("OPENDOTA_API_KEY"))
+	szCache, err := cache.NewDisk(filepath.Join(dataDir, "cache", "stratz"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	trendSvc := &trends.Service{SZ: stratz.New(szCache, os.Getenv("STRATZ_TOKEN")), OD: od}
+	if !trendSvc.Enabled() {
+		log.Printf("STRATZ_TOKEN not set: rank trends are off")
+	}
 	replays, err := replay.NewService(dataDir, od, workers)
 	if err != nil {
 		log.Fatal(err)
@@ -66,6 +77,7 @@ func main() {
 			Replays:    replays,
 			Analysis:   reports,
 			Voicelines: voicelines.New(wikiCache),
+			Trends:     trendSvc,
 		}).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
