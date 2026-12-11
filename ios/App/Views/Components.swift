@@ -7,6 +7,8 @@ enum Theme {
     static let dire = Color(red: 0.92, green: 0.32, blue: 0.25)
     static let win = Color(red: 0.40, green: 0.80, blue: 0.45)
     static let loss = Color(red: 0.92, green: 0.32, blue: 0.25)
+    /// Trend lines on charts: must not look like the win/loss colours.
+    static let trend = Color(red: 0.35, green: 0.65, blue: 1.0)
     static let gold = Color(red: 0.95, green: 0.78, blue: 0.30)
     static let card = Color.white.opacity(0.06)
 

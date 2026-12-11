@@ -55,6 +55,10 @@ var Defs = []MetricDef{
 		"Deaths with no living ally hero within 1800 units.", false},
 	{"dead_pct", "Time dead", "fighting", "pct", "low", "Share of the game you spent dead.", false},
 	{"hero_dmg_min", "Hero damage per minute", "fighting", "perMin", "high", "Damage dealt to enemy heroes per minute.", true},
+	{"kills_stolen", "Kills stolen", "fighting", "count", "low",
+		"Enemy heroes you last-hit while an ally who was still alive had dealt them the most damage in the last 20 seconds (at least a third of your team's damage and 1.5 times yours).", true},
+	{"kills_lost", "Kills stolen from you", "fighting", "count", "low",
+		"Enemy heroes you had dealt the most damage to, but an ally got the last hit while you were alive.", true},
 	{"dmg_taken_min", "Damage taken per minute", "fighting", "perMin", "low", "Damage taken from enemy heroes per minute.", true},
 
 	{"obs_placed", "Observers placed", "vision", "count", "high", "Observer wards you placed.", false},
@@ -78,6 +82,10 @@ var Defs = []MetricDef{
 const (
 	obsVision     = 1600.0
 	isolatedRange = 1800.0
+	isolatedLook  = 5.0    // seconds before a death in which a nearby ally counts
+	fightWindow   = 25.0   // an ally death this many seconds earlier can be the same fight
+	fightRange    = 2500.0 // and this close to the victim at that moment
+	stealWindow   = 20.0   // hero damage this many seconds before a kill counts for kill steals
 	laneTime      = 600.0
 	farmFrom      = 600.0
 	farmTo        = 1500.0
@@ -181,22 +189,46 @@ func (g *game) metrics(i int, lanes []string) map[string]float64 {
 	return m
 }
 
-// isolatedDeaths returns the kill events where player i died with no living ally hero nearby.
+// isolatedDeaths returns the kill events where player i died with no ally hero nearby.
+//
+// A death is not isolated when it is part of a fight the team took together: an ally hero was
+// alive near the victim at any moment in the last isolatedLook seconds, or an ally hero died near
+// the victim's position in the last fightWindow seconds. Without that, the last hero standing in a
+// lost teamfight would count as dying alone.
 func (g *game) isolatedDeaths(i int) []int {
 	var out []int
-	p := g.tl.Players[i]
-	for k, e := range g.tl.Events {
+	tl := g.tl
+	p := tl.Players[i]
+	for k, e := range tl.Events {
 		if e.Type != "kill" || e.Victim != p.Slot || e.T < 0 {
 			continue
 		}
-		f := g.frame(e.T - 1)
-		vx, vy := float64(p.X[f]), float64(p.Y[f])
 		alone := true
-		for _, j := range g.allies(i) {
-			a := g.tl.Players[j]
-			if a.Alive[f] == 1 && dist(vx, vy, float64(a.X[f]), float64(a.Y[f])) <= isolatedRange {
-				alone = false
+		// Allies close by shortly before the death.
+		for f := g.frame(e.T - isolatedLook); f <= g.frame(e.T-1) && alone; f++ {
+			vx, vy := float64(p.X[f]), float64(p.Y[f])
+			for _, j := range g.allies(i) {
+				a := tl.Players[j]
+				if a.Alive[f] == 1 && dist(vx, vy, float64(a.X[f]), float64(a.Y[f])) <= isolatedRange {
+					alone = false
+					break
+				}
+			}
+		}
+		// Allies who already fell in the same fight.
+		for _, a := range tl.Events {
+			if !alone {
 				break
+			}
+			if a.Type != "kill" || a.Victim == p.Slot || a.T > e.T || a.T < e.T-fightWindow ||
+				a.Victim < 0 || a.Victim >= len(tl.Players) || tl.Players[a.Victim].Team != p.Team {
+				continue
+			}
+			ally := tl.Players[a.Victim]
+			fa := g.frame(a.T - 1)
+			// Where the victim was when the ally died, and where they died.
+			if dist(float64(p.X[fa]), float64(p.Y[fa]), float64(ally.X[fa]), float64(ally.Y[fa])) <= fightRange {
+				alone = false
 			}
 		}
 		if alone {
@@ -271,13 +303,24 @@ func (g *game) wardMetrics(i int, m map[string]float64) {
 			survived++
 		}
 	}
-	m["obs_placed"] = float64(obs)
-	m["sen_placed"] = float64(sen)
-	if lifeN > 0 {
-		m["obs_life"] = life / float64(lifeN)
+	// Timelines before version 4 have no owner for observers (they belong to the player
+	// controller, not the hero). Then this player's observer count is unknown, not zero.
+	unknownObs := false
+	for _, w := range tl.Wards {
+		if w.Team == p.Team && w.Type == "observer" && w.Owner < 0 {
+			unknownObs = true
+			break
+		}
 	}
-	if obs > 0 {
-		m["obs_survival"] = float64(survived) / float64(obs)
+	m["sen_placed"] = float64(sen)
+	if !unknownObs {
+		m["obs_placed"] = float64(obs)
+		if lifeN > 0 {
+			m["obs_life"] = life / float64(lifeN)
+		}
+		if obs > 0 {
+			m["obs_survival"] = float64(survived) / float64(obs)
+		}
 	}
 
 	if g.facts == nil {
@@ -342,6 +385,18 @@ func (g *game) factMetrics(i int, m map[string]float64) {
 	}
 	m["hero_dmg_min"] = dmg / mins
 	m["dmg_taken_min"] = taken / mins
+
+	stolen, lost := 0, 0
+	for _, s := range g.killSteals() {
+		if s.Thief == slot {
+			stolen++
+		}
+		if s.Owner == slot {
+			lost++
+		}
+	}
+	m["kills_stolen"] = float64(stolen)
+	m["kills_lost"] = float64(lost)
 
 	kills, neutrals := 0, 0
 	for _, c := range f.CreepKills {

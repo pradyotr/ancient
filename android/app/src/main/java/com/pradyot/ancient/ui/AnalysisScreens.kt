@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -526,17 +527,39 @@ private fun MetricProgressCard(def: MetricDef, matches: List<ProgressEntry>, ben
             if (avg.size >= 2) {
                 val path = Path()
                 avg.forEachIndexed { k, (i, v) -> if (k == 0) path.moveTo(px(i), py(v)) else path.lineTo(px(i), py(v)) }
-                drawPath(path, Palette.accent, style = Stroke(width = 2.dp.toPx()))
+                drawPath(path, Palette.trend, style = Stroke(width = 2.dp.toPx()))
             }
             for ((i, v, won) in points) {
                 drawCircle(if (won == false) Palette.loss else Palette.win, radius = 3.dp.toPx(), center = Offset(px(i), py(v)))
             }
         }
+        ChartLegend(hasAverage = avg.size >= 2, hasBenchmark = bench != null)
         Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Your avg ${AnalysisText.value(raw.average(), def.unit)}", fontSize = 11.sp, color = Palette.secondary)
             benchmark?.let { Text("Same rank ${AnalysisText.value(it, def.unit)}", fontSize = 11.sp, color = Palette.secondary) }
             Spacer(Modifier.weight(1f))
             Text(if (def.higherIsBetter) "Higher is better" else "Lower is better", fontSize = 11.sp, color = Palette.secondary)
+        }
+    }
+}
+
+/** Explains the marks of a MetricProgressCard chart. */
+@Composable
+private fun ChartLegend(hasAverage: Boolean, hasBenchmark: Boolean) {
+    Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(6.dp).background(Palette.win, CircleShape))
+        Spacer(Modifier.width(2.dp))
+        Box(Modifier.size(6.dp).background(Palette.loss, CircleShape))
+        Text(" one game (won / lost)", fontSize = 10.sp, color = Palette.secondary)
+        if (hasAverage) {
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.width(12.dp).height(2.dp).background(Palette.trend))
+            Text(" average of last 5", fontSize = 10.sp, color = Palette.secondary)
+        }
+        if (hasBenchmark) {
+            Spacer(Modifier.width(10.dp))
+            Box(Modifier.width(12.dp).height(1.dp).background(Color.Gray))
+            Text(" same rank", fontSize = 10.sp, color = Palette.secondary)
         }
     }
 }

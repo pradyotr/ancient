@@ -298,3 +298,79 @@ func TestStacks(t *testing.T) {
 		t.Errorf("got %+v", s)
 	}
 }
+
+// kill adds a kill event and marks the victim dead from that moment for 30 seconds.
+func kill(tl *replay.Timeline, t float64, killer, victim int) {
+	tl.Events = append(tl.Events, replay.Event{T: t, Type: "kill", Killer: killer, Victim: victim})
+	p := &tl.Players[victim]
+	for f := range p.Alive {
+		if ft := tl.Start + float64(f)*tl.Interval; ft >= t && ft < t+30 {
+			p.Alive[f] = 0
+		}
+	}
+}
+
+func TestIsolatedDeathsInTeamfight(t *testing.T) {
+	var pos [10][2]int32
+	for s := range pos {
+		pos[s] = [2]int32{int32(-12000 + 3000*s), 6000} // spread far apart
+	}
+	var rate [10]int32
+	tl := synthetic(pos, rate)
+	// Player 1 stands next to player 0 but dies 10 s before them: same fight, not alone.
+	tl.Players[1].X = append([]int32(nil), tl.Players[0].X...)
+	tl.Players[1].Y = append([]int32(nil), tl.Players[0].Y...)
+	for f := range tl.Players[1].X {
+		tl.Players[1].X[f] += 500
+	}
+	kill(tl, 900, 5, 1)
+	kill(tl, 910, 5, 0)
+	// Player 2 dies alone, far from everyone.
+	kill(tl, 1200, 6, 2)
+	g := newGame(tl, nil)
+	if got := g.isolatedDeaths(0); len(got) != 0 {
+		t.Errorf("player 0 died after an ally in the same fight, got %d isolated deaths", len(got))
+	}
+	if got := g.isolatedDeaths(2); len(got) != 1 {
+		t.Errorf("player 2 died alone, got %d isolated deaths", len(got))
+	}
+}
+
+func TestKillSteals(t *testing.T) {
+	var pos [10][2]int32
+	var rate [10]int32
+	tl := synthetic(pos, rate)
+	facts := &replay.Facts{Version: replay.FactsVersion}
+	dmg := func(t float64, a, v, d int) {
+		facts.HeroDamage = append(facts.HeroDamage, replay.HeroDamage{T: t, Attacker: a, Target: v, Value: d})
+	}
+	// Kill at 600: player 0 did 900 damage, player 3 did 100 and got the last hit. Player 0 alive.
+	dmg(590, 0, 5, 900)
+	dmg(599, 3, 5, 100)
+	kill(tl, 600, 3, 5)
+	// Kill at 900: player 0 did most damage but had died first; not a steal.
+	dmg(890, 0, 6, 900)
+	dmg(899, 3, 6, 100)
+	kill(tl, 895, 7, 0)
+	kill(tl, 900, 3, 6)
+	// Kill at 1200: damage old (more than 20 s before); not counted.
+	dmg(1100, 0, 7, 900)
+	dmg(1199, 3, 7, 100)
+	kill(tl, 1200, 3, 7)
+
+	g := newGame(tl, facts)
+	steals := g.killSteals()
+	if len(steals) != 1 || steals[0].Thief != 3 || steals[0].Owner != 0 || steals[0].T != 600 {
+		t.Fatalf("steals = %+v, want one at 600 by 3 from 0", steals)
+	}
+	m := map[string]float64{}
+	g.factMetrics(3, m)
+	if m["kills_stolen"] != 1 {
+		t.Errorf("kills_stolen = %v, want 1", m["kills_stolen"])
+	}
+	m = map[string]float64{}
+	g.factMetrics(0, m)
+	if m["kills_lost"] != 1 {
+		t.Errorf("kills_lost = %v, want 1", m["kills_lost"])
+	}
+}

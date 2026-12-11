@@ -78,6 +78,7 @@ var FindingDefs = []FindingDef{
 	{"fight.low_kp", "Missed most of your team's fights", "Join fights your team takes, especially around objectives."},
 	{"fight.high_kp", "Took part in most kills", ""},
 	{"fight.multikill", "Multi-kill", ""},
+	{"fight.kill_steal", "Stole kills from allies", "When an ally has done most of the damage and is still alive, let them take the kill unless the enemy is about to escape. Kill gold matters most to the cores."},
 }
 
 // findings runs all detectors for player i. reports holds every player's lane, position and
@@ -227,7 +228,7 @@ func (g *game) findings(i int, reports []PlayerReport, band int) []Finding {
 	}
 
 	// ----- vision -----
-	if !isCore(me.Position) && tl.End >= 900 && m["obs_placed"] == 0 {
+	if obs, ok := m["obs_placed"]; ok && obs == 0 && !isCore(me.Position) && tl.End >= 900 {
 		add("vision.no_obs", Mistake, nil, "No observer wards",
 			"You didn't place any observer wards. Vision is one of a support's main jobs.")
 	}
@@ -283,6 +284,25 @@ func (g *game) findings(i int, reports []PlayerReport, band int) []Finding {
 			add("fight.low_kp", Inaccuracy, nil, "Missed most fights",
 				fmt.Sprintf("You took part in only %.0f%% of your team's %d kills.", kp*100, teamKills))
 		}
+	}
+	var steals []killSteal
+	for _, s := range g.killSteals() {
+		// Only clear steals: the metric counts every kill where an ally did the most damage, but
+		// in a finding a shared kill would be noise.
+		if s.Thief == p.Slot && s.OwnerShare >= 0.5 && s.ThiefShare < 0.2 {
+			steals = append(steals, s)
+		}
+	}
+	if len(steals) >= 3 {
+		s := steals[0]
+		sev := Inaccuracy
+		// A support taking kills from a core costs the team the most.
+		if !isCore(me.Position) && isCore(reports[s.Owner].Position) && len(steals) >= 4 {
+			sev = Mistake
+		}
+		add("fight.kill_steal", sev, at(s.T), fmt.Sprintf("Took %d kills from allies", len(steals)),
+			fmt.Sprintf("First at %s: %s had dealt %.0f%% of the damage to %s and was alive, you dealt %.0f%%.",
+				clock(s.T), g.heroName(s.Owner), s.OwnerShare*100, g.heroName(s.Victim), s.ThiefShare*100))
 	}
 	for _, e := range tl.Events {
 		if e.Type == "multikill" && e.Killer == p.Slot && e.Count >= 3 {

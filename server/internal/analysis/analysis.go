@@ -15,7 +15,9 @@ import (
 // Version is the analysis format and rule set. Bump it when a metric or finding changes; saved
 // reports with an older version are computed again from the saved timeline and facts.
 // Version 2 adds last-hit accuracy, contested last hits, stacks and runes from facts version 2.
-const Version = 2
+// Version 3: a death in a teamfight where allies fell first is no longer "isolated", observer
+// metrics are left out when the timeline has no observer owners, and kill steals are added.
+const Version = 3
 
 // Report is the analysis of one match.
 type Report struct {
@@ -175,6 +177,8 @@ type game struct {
 	// Computed once per game from facts version 2.
 	lh map[int]*lastHitStats
 	st map[int]*stackStats
+	// Kill steals, computed once (nil until then, or without facts).
+	steals []killSteal
 }
 
 func newGame(tl *replay.Timeline, facts *replay.Facts) *game {

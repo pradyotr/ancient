@@ -188,8 +188,39 @@ struct AdvancedStatsView: View {
     }
 }
 
-/// One metric over the analysed matches: each game as a point (green won, red lost), a rolling
-/// average of 5 games, and a dashed line for same-rank players in the same role.
+/// Explains the marks of a MetricProgressCard chart.
+private struct ChartLegend: View {
+    var hasAverage: Bool
+    var hasBenchmark: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 3) {
+                Circle().fill(Theme.win).frame(width: 6, height: 6)
+                Circle().fill(Theme.loss).frame(width: 6, height: 6)
+                Text("one game (won / lost)")
+            }
+            if hasAverage {
+                HStack(spacing: 3) {
+                    Rectangle().fill(Theme.trend).frame(width: 12, height: 2)
+                    Text("average of last 5")
+                }
+            }
+            if hasBenchmark {
+                HStack(spacing: 3) {
+                    Rectangle().fill(Color.gray).frame(width: 12, height: 1)
+                    Text("same rank")
+                }
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// One metric over the analysed matches: each game as a point (green won, red lost), a blue
+/// rolling average of the last 5 games (so it doesn't pass through the points), and a dashed line
+/// for same-rank players in the same role.
 struct MetricProgressCard: View {
     var def: MetricDef
     var matches: [ProgressEntry]
@@ -226,7 +257,7 @@ struct MetricProgressCard: View {
                     }
                     ForEach(rolling(points)) { p in
                         LineMark(x: .value("Game", p.index), y: .value("Average", p.value))
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(Theme.trend)
                             .interpolationMethod(.monotone)
                     }
                     if let benchmark {
@@ -237,6 +268,7 @@ struct MetricProgressCard: View {
                 }
                 .chartXAxis(.hidden)
                 .frame(height: 140)
+                ChartLegend(hasAverage: points.count >= 3, hasBenchmark: benchmark != nil)
                 HStack(spacing: 12) {
                     let avg = raw.reduce(0, +) / Double(max(raw.count, 1))
                     Text("Your avg \(AnalysisText.value(avg, unit: def.unit))")

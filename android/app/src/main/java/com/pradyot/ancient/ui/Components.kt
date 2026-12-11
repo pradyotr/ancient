@@ -58,6 +58,8 @@ object Palette {
     val win = radiant
     val loss = dire
     val gold = Color(0xFFF2C74D)
+    /** Trend lines on charts: must not look like the win/loss colours. */
+    val trend = Color(0xFF59A6FF)
     val card = Color.White.copy(alpha = 0.06f)
     val background = Color(0xFF0D0D12)
     val secondary = Color(0xFF9A9AA3)
