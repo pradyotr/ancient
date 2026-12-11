@@ -4,7 +4,12 @@ the orb's surface in the orb's blue.
 Input is scripts/icon-source.png (the earlier icon: the orb over the Dota logo). The logo is rebuilt from it
 (the orb hid its middle) and wrapped onto the sphere. Writes the iOS AppIcon.png (1024x1024 RGB) and the
 Android launcher icons. Needs Pillow and numpy.
+It gets the same 3D treatment as the Zirbam icon: a background lit from the top left, a soft drop shadow
+under the orb, the orb shaded like a sphere lit from the top left, and a bevelled rim (light top-left, dark
+bottom-right) with a faint top gloss.
+
 Usage, from the repo root: python ios/scripts/make-icon.py
+       python ios/scripts/make-icon.py preview <out-dir>   # icon + home-screen preview sheet, app untouched
 """
 import sys
 
@@ -86,10 +91,27 @@ orb_mask = np.clip((R0 - dist) / 2.0 + 0.5, 0, 1)
 # ---------- 3. New canvas ----------
 R = 340.0  # new orb radius
 S = R / R0
-out = np.zeros((N, N, 3)) + BG
-# Gentle vignette and a lighter centre behind the orb.
-vig = np.hypot(xx - 512, yy - 512) / 724
-out *= (1.08 - 0.28 * vig ** 2)[..., None]
+
+
+def ramp(t, stops):
+    """Colour ramp through several (position, colour) stops."""
+    t = np.clip(t, 0, 1)
+    res = np.zeros(t.shape + (3,))
+    for (p0, c0), (p1, c1) in zip(stops, stops[1:]):
+        m = (t >= p0) & (t <= p1)
+        k = np.clip((t - p0) / max(p1 - p0, 1e-6), 0, 1)[..., None]
+        res[m] = (c0 * (1 - k) + c1 * k)[m]
+    return res
+
+
+# Background lit from the top left: bright red there, deep red in the bottom-right corner.
+light_r = np.hypot((xx - N * 0.38) / N, (yy - N * 0.34) / N)
+out = ramp(light_r / 0.9, [(0.0, np.array([214, 62, 58], float)), (0.45, BG), (1.0, np.array([84, 10, 14], float))])
+
+# Soft drop shadow under the orb, cast down and to the right.
+shadow = Image.fromarray(((np.hypot(xx - 512, yy - 512) < R) * 255).astype(np.uint8))
+shadow = np.asarray(shadow.transform((N, N), Image.AFFINE, (1, 0, -12, 0, 1, -30)).filter(ImageFilter.GaussianBlur(30))) / 255.0
+out = out * (1 - 0.55 * shadow[..., None]) + np.array([45, 4, 8], float) * 0.55 * shadow[..., None]
 
 # Blue glow around the orb, like the original.
 glow = np.exp(-np.clip(np.hypot(xx - 512, yy - 512) - R, 0, None) / 38.0) * (np.hypot(xx - 512, yy - 512) > R - 4)
@@ -147,6 +169,13 @@ paint_a = paint_a * PAINT_ALPHA * np.clip(nz * 5, 0, 1)
 
 orb_painted = orb_rgb * (1 - paint_a[..., None]) + paint_rgb * paint_a[..., None]
 
+# Shade the whole orb like a sphere lit from the top left, so it stands out of the background.
+orb_lam = np.clip(nx * light[0] + ny * light[1] + nz * light[2], 0, 1)
+orb_painted = orb_painted * np.clip(0.58 + 0.55 * orb_lam, 0, 1.08)[..., None]
+# Darker band along the bottom-right edge where the sphere turns away from the light.
+edge_dark = np.exp(-((R - d2) / 26.0) ** 2) * (d2 < R) * np.clip((nx + ny) * 0.8, 0, 1)
+orb_painted = orb_painted * (1 - 0.35 * edge_dark)[..., None]
+
 # Glass highlights on top of the paint: a soft spot top-left and a rim.
 spot = np.exp(-(((xx - (512 - 0.30 * R)) / (0.26 * R)) ** 2 + ((yy - (512 - 0.62 * R)) / (0.11 * R)) ** 2) * 2.2)
 rim = np.exp(-((R - d2) / 10.0) ** 2) * (d2 < R)
@@ -154,6 +183,72 @@ orb_painted = orb_painted + (255 - orb_painted) * (0.75 * spot + 0.35 * rim)[...
 
 out = out * (1 - in_orb[..., None]) + orb_painted * in_orb[..., None]
 icon = Image.fromarray(out.clip(0, 255).astype(np.uint8))
+
+
+def rounded_mask(inset, radius):
+    m = Image.new("L", (N, N), 0)
+    ImageDraw.Draw(m).rounded_rectangle([inset, inset, N - 1 - inset, N - 1 - inset], radius=radius, fill=255)
+    return m
+
+
+def bevel(img):
+    """Crisp rim: light along the top left, darker along the bottom right, plus a faint top gloss."""
+    from PIL import ImageChops
+    radius = int(0.2237 * N)  # close to iOS's icon corner
+    width = 14
+    outer = rounded_mask(0, radius)
+    inner = rounded_mask(width, radius - width).filter(ImageFilter.GaussianBlur(5))
+    ring = np.asarray(ImageChops.subtract(outer, inner), float) / 255
+    diag = np.clip((xx + yy) / (2 * N), 0, 1)
+    highlight = np.clip(1 - diag * 1.6, 0, 1)
+    shade = np.clip((diag - 0.45) * 1.8, 0, 1)
+    white = Image.new("RGB", (N, N), (255, 255, 255))
+    dark = Image.new("RGB", (N, N), (60, 6, 10))
+    img = Image.composite(white, img, Image.fromarray((ring * highlight * 0.75 * 255).astype(np.uint8), "L"))
+    img = Image.composite(dark, img, Image.fromarray((ring * shade * 0.55 * 255).astype(np.uint8), "L"))
+    gloss = np.clip(1 - yy / (0.5 * N), 0, 1) ** 2 * 0.08
+    return Image.composite(white, img, Image.fromarray((gloss * 255).astype(np.uint8), "L"))
+
+
+icon = bevel(icon)
+
+
+def squircle_mask(size):
+    m = Image.new("L", (size * 4, size * 4), 0)
+    ImageDraw.Draw(m).rounded_rectangle([0, 0, size * 4 - 1, size * 4 - 1], radius=int(size * 4 * 0.2237), fill=255)
+    return m.resize((size, size), Image.LANCZOS)
+
+
+def preview(icons, out_path):
+    """Icons at home-screen sizes on light and dark wallpapers."""
+    sizes = [360, 180, 120, 60]
+    pad = 40
+    row_h = max(sizes) + 2 * pad + 40
+    width = pad + sum(s + pad for s in sizes)
+    sheet = Image.new("RGB", (width, row_h * len(icons) * 2), (0, 0, 0))
+    draw = ImageDraw.Draw(sheet)
+    y = 0
+    for bg_name, bg in [("light wallpaper", (238, 238, 242)), ("dark wallpaper", (28, 28, 32))]:
+        for name, ic in icons:
+            draw.rectangle([0, y, width, y + row_h], fill=bg)
+            draw.text((pad, y + 12), f"{name} - {bg_name}", fill=(120, 120, 120) if bg[0] > 128 else (170, 170, 170))
+            x = pad
+            for sz in sizes:
+                sheet.paste(ic.resize((sz, sz), Image.LANCZOS), (x, y + pad + 20 + (max(sizes) - sz) // 2), squircle_mask(sz))
+                x += sz + pad
+            y += row_h
+    sheet.save(out_path)
+
+
+if len(sys.argv) >= 3 and sys.argv[1] == "preview":
+    import os
+    d = sys.argv[2]
+    os.makedirs(d, exist_ok=True)
+    icon.save(os.path.join(d, "AppIcon-new.png"))
+    preview([("current", Image.open(OUT).convert("RGB")), ("new (3D)", icon)], os.path.join(d, "icon-preview.png"))
+    print("wrote preview to", d)
+    sys.exit(0)
+
 icon.save(OUT)
 print("wrote", OUT)
 for name, size in ANDROID.items():
